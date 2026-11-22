@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-11-21a" />
+<meta name="app-version" content="2026-11-22a" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -5637,6 +5637,8 @@
   }
   function renderRepeatCustomerBanner() {
     renderRepeatCustomerBannerCore();
+    var w = document.getElementById('of-repeat-customer-wrap');
+    if (w && ofTypedBefore) w.insertAdjacentHTML('afterbegin', savedCustomerNoteHtml());
     renderFormReminderPills();
   }
   // Her open reminders for this customer, under the buyer fields of the order form.
@@ -5653,6 +5655,34 @@
   ['of-buyer-name', 'of-buyer-whatsapp'].forEach(function (fid) {
     var fe = document.getElementById(fid);
     if (fe) fe.addEventListener('change', function () { renderFormReminderPills(); });
+  });
+  // WhatsApp set to a customer she already has: name + TikTok are replaced with what SHE saved for
+  // that customer (customers often type a short form in the catalogue), so the Customers list
+  // stays in step. A note shows what was there, with one tap to keep it instead.
+  var ofTypedBefore = null;
+  function applySavedCustomerFromWhatsapp() {
+    var waEl = document.getElementById('of-buyer-whatsapp');
+    var m = matchCustomerByWhatsapp(waEl.value.trim());
+    if (!m || m.type !== 'exact') return;
+    var saved = state.orders.slice().reverse().find(function (o) { return normalizeIdentifier(o.buyerWhatsapp) === normalizeIdentifier(m.buyerWhatsapp); }) || {};
+    var savedHandle = '';
+    state.orders.slice().reverse().some(function (o) { if (normalizeIdentifier(o.buyerWhatsapp) === normalizeIdentifier(m.buyerWhatsapp) && o.buyerHandle) { savedHandle = o.buyerHandle; return true; } return false; });
+    var nEl = document.getElementById('of-buyer-name'), hEl = document.getElementById('of-buyer-handle');
+    var before = { name: nEl.value, handle: hEl.value };
+    var newName = saved.buyerName || m.buyerName || before.name, newHandle = savedHandle || before.handle;
+    if (newName === before.name && newHandle === before.handle) { ofTypedBefore = null; return; }
+    nEl.value = newName; hEl.value = newHandle;
+    ofTypedBefore = (before.name.trim() || before.handle.trim()) ? before : null;
+  }
+  function savedCustomerNoteHtml() {
+    if (!ofTypedBefore) return '';
+    return '<div class="muted" style="font-size:12px; margin:-2px 0 8px;">Name / TikTok set to what you saved for this customer' +
+      ' (was: ' + escapeHtml([ofTypedBefore.name, ofTypedBefore.handle].filter(function (x) { return String(x).trim(); }).join(' · ')) + ')' +
+      ' <button type="button" class="btn-text" id="btn-of-keep-typed" style="font-size:12px;">Keep what was typed</button></div>';
+  }
+  document.getElementById('of-buyer-whatsapp').addEventListener('change', function () {
+    applySavedCustomerFromWhatsapp();
+    renderRepeatCustomerBanner();
   });
   function renderRepeatCustomerBannerCore() {
     var wrap = document.getElementById('of-repeat-customer-wrap');
@@ -5930,6 +5960,7 @@
     document.getElementById('of-smart-paste').value = '';
     document.getElementById('of-smart-paste-result').innerHTML = '';
     spDiscount = null;
+    ofTypedBefore = null;
     document.getElementById('of-smart-paste-wrap').open = false;
     var repeatWrap = document.getElementById('of-repeat-customer-wrap');
     if (repeatWrap) repeatWrap.innerHTML = '';
@@ -6637,6 +6668,7 @@
     if (!document.getElementById('of-buyer-handle').value.trim()) {
       document.getElementById('of-buyer-handle').value = el.getAttribute('data-wa-suggest-handle') || '';
     }
+    applySavedCustomerFromWhatsapp();
     document.getElementById('of-whatsapp-suggest').innerHTML = '';
     renderRepeatCustomerBanner();
   });
@@ -6656,6 +6688,14 @@
     if (e.target.id === 'btn-confirm-repeat-customer') {
       var match = matchCustomerByWhatsapp(document.getElementById('of-buyer-whatsapp').value.trim());
       if (match) document.getElementById('of-buyer-whatsapp').value = match.buyerWhatsapp;
+      applySavedCustomerFromWhatsapp();
+      renderRepeatCustomerBanner();
+      return;
+    }
+    if (e.target.id === 'btn-of-keep-typed' && ofTypedBefore) {
+      document.getElementById('of-buyer-name').value = ofTypedBefore.name;
+      document.getElementById('of-buyer-handle').value = ofTypedBefore.handle;
+      ofTypedBefore = null;
       renderRepeatCustomerBanner();
       return;
     }
@@ -15771,7 +15811,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-11-21a';
+  var APP_VERSION = '2026-11-22a';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
