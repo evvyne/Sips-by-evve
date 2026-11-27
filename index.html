@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-11-22a" />
+<meta name="app-version" content="2026-11-27b" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -5333,9 +5333,9 @@
     var today = todayISO();
     if (day < today) return [];
     var out = [];
-    var making = state.orders.filter(function (o) { return o.status === 'queueing' && o.scheduledDate === day; });
+    var making = state.orders.filter(function (o) { return o.status === 'queueing' && (orderCupsOn(o, day) > 0 || (o.scheduledDate === day && !orderTumblerQty(o))); });
     if (making.length) {
-      var cups = making.reduce(function (s, o) { return s + orderTumblerQty(o); }, 0);
+      var cups = making.reduce(function (s, o) { return s + orderCupsOn(o, day); }, 0);
       var names = making.map(function (o) { return o.buyerName || 'Unknown'; }).join(', ');
       out.push({ key: 'make', text: (cups ? 'Make ' + cups + ' Tumbler' + (cups === 1 ? '' : 's') : 'Make ' + making.length + ' order' + (making.length === 1 ? '' : 's')) + ' — ' + names, tag: 'From orders' });
     }
@@ -6817,6 +6817,7 @@
         // Made stage -> bottles are made; moved back to To make -> not made yet.
         madeQty: alreadyMade ? qty : ((existingOrderForItems && existingOrderForItems.status !== 'queueing' && status === 'queueing') ? 0 : Math.min(prevMade, qty)),
         photo: prevPhoto,
+        makeDate: (prevItem && prevItem.productId === l.productId && prevItem.makeDate) ? prevItem.makeDate : undefined,
         pattern: l.pattern !== undefined ? (l.pattern || '') : prevPattern,
         patternSurcharge: l.pattern !== undefined ? (Number(l.patternSurcharge) || 0) : prevPatternSurcharge,
         isGift: !!l.isGift,
@@ -7471,12 +7472,27 @@
       return (p && p.type === 'Tumbler') ? sum + (Number(i.qty) || 0) : sum;
     }, 0);
   }
+  // A cup can have its own making day (item.makeDate) — e.g. 2 cups on the 3rd, 1 on the 4th.
+  // Without one it's made on the order's day.
+  function cupDate(o, it) { return (it && it.makeDate) || o.scheduledDate || ''; }
+  function orderCupsOn(o, dateStr) {
+    return (o.items || []).reduce(function (sum, i) {
+      var p = state.products.find(function (pp) { return pp.id === i.productId; });
+      return (p && p.type === 'Tumbler' && cupDate(o, i) === dateStr) ? sum + (Number(i.qty) || 0) : sum;
+    }, 0);
+  }
+  function orderCupDays(o) {
+    var days = [];
+    (o.items || []).forEach(function (i) { if (isBottleItem(i)) { var d = cupDate(o, i); if (d && days.indexOf(d) === -1) days.push(d); } });
+    if (!days.length && o.scheduledDate) days.push(o.scheduledDate);
+    return days.sort();
+  }
   function tumblerQtyScheduledOn(dateStr) {
+    // Only cups still waiting to be made take up a day's slots — once an order has moved on
+    // (UV curing, ready, shipped…) its cups are already made.
     return state.orders
-      // Only orders still waiting to be made take up a day's slots — once an order has moved on
-      // (UV curing, ready, shipped…) or is marked done, its cups are already made.
-      .filter(function (o) { return o.status === 'queueing' && o.scheduledDate === dateStr; })
-      .reduce(function (sum, o) { return sum + orderTumblerQty(o); }, 0);
+      .filter(function (o) { return o.status === 'queueing'; })
+      .reduce(function (sum, o) { return sum + orderCupsOn(o, dateStr); }, 0);
   }
   function isProductionDay(dateStr) {
     var d = new Date(dateStr + 'T00:00:00');
@@ -7565,7 +7581,9 @@
 
   function nextAvailableProductionDate(tumblerQtyNeeded, fromDateStr) {
     var capacity = Number(state.dailyTumblerCapacity) || 5;
-    var d = new Date((fromDateStr || todayISO()) + 'T00:00:00');
+    // Never a day that's already gone: an order typed in late still gets today or later.
+    var startStr = (fromDateStr && fromDateStr > todayISO()) ? fromDateStr : todayISO();
+    var d = new Date(startStr + 'T00:00:00');
     for (var i = 0; i < 365; i++) {
       var dateStr = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
       if (isProductionDay(dateStr)) {
@@ -7576,7 +7594,7 @@
       }
       d.setDate(d.getDate() + 1);
     }
-    return fromDateStr || todayISO();
+    return startStr;
   }
 
   // Used only by the "bump orders off a day you just blocked" flow below — deliberately NOT
@@ -10351,17 +10369,18 @@
   }
 
   // Calendar chip: " ×2" when one order has more than one cup to make.
-  function calCupsSuffix(o) {
-    var n = orderTumblerQty(o);
+  function calCupsSuffix(o, dateStr) {
+    var n = (dateStr && o.status === 'queueing') ? orderCupsOn(o, dateStr) : orderTumblerQty(o);
     return n > 1 ? ' ×' + n : '';
   }
   // One line per cup in an order (each Tumbler unit, with the sticker(s) listed after it in the
   // order), so she can tick cups made one at a time.
-  function orderCupLines(o) {
+  function orderCupLines(o, onlyDate) {
     var lines = [];
     var items = o.items || [];
     items.forEach(function (it, idx) {
       if (!isBottleItem(it)) return;
+      if (onlyDate && cupDate(o, it) !== onlyDate) return;
       var stickers = [];
       for (var j = idx + 1; j < items.length && !isBottleItem(items[j]); j++) {
         var sp = state.products.find(function (x) { return x.id === items[j].productId; });
@@ -10369,7 +10388,7 @@
       }
       var qty = Number(it.qty) || 0, made = Math.min(Number(it.madeQty) || 0, qty);
       for (var k = 0; k < qty; k++) {
-        lines.push({ itemIdx: idx, unit: k, made: k < made, label: cleanItemName(it.productName) + (it.lid ? ' (' + it.lid + ' lid)' : '') + (stickers.length ? ' + ' + stickers.join(', ') : '') });
+        lines.push({ itemIdx: idx, unit: k, made: k < made, date: cupDate(o, it), label: cleanItemName(it.productName) + (it.lid ? ' (' + it.lid + ' lid)' : '') + (stickers.length ? ' + ' + stickers.join(', ') : '') });
       }
     });
     return lines;
@@ -10392,19 +10411,24 @@
     var unscheduled = active.filter(function (o) { return !o.scheduledDate && !o.immediate; })
       .slice().sort(function (a, b) { return (a.id || '').localeCompare(b.id || ''); });
     var inRange = function (d) { return (!scheduleFilterFrom || d >= scheduleFilterFrom) && (!scheduleFilterTo || d <= scheduleFilterTo); };
-    var scheduled = active.filter(function (o) { return o.scheduledDate && inRange(o.scheduledDate); });
+    var scheduled = active.filter(function (o) { return o.scheduledDate; });
 
     var byDate = {};
     scheduled.forEach(function (o) {
-      if (!byDate[o.scheduledDate]) byDate[o.scheduledDate] = [];
-      byDate[o.scheduledDate].push(o);
+      orderCupDays(o).forEach(function (dd) {
+        if (!inRange(dd)) return;
+        if (!byDate[dd]) byDate[dd] = [];
+        byDate[dd].push(o);
+      });
     });
     var dates = Object.keys(byDate).sort();
     var isDateFiltered = !!(scheduleFilterFrom || scheduleFilterTo);
 
-    function orderRow(o, isDone, queuePos, isImmediateSection) {
-      var cups = orderCupLines(o);
-      var cupsMade = cups.filter(function (c) { return c.made; }).length;
+    function orderRow(o, isDone, queuePos, isImmediateSection, dayCtx) {
+      var allCups = orderCupLines(o);
+      var split = orderCupDays(o).length > 1;
+      var cups = (split && dayCtx) ? orderCupLines(o, dayCtx) : allCups;
+      var cupsMade = allCups.filter(function (c) { return c.made; }).length;
       var itemsSummary = o.items.map(function (i) { return i.productName + (i.lid ? ' (' + i.lid + ' lid)' : '') + ' ×' + i.qty; }).join(', ');
       var paidPill = '<span class="pill ' + (o.paid ? 'pill-green' : 'pill-red') + '">' + (o.paid ? 'Paid' : 'Unpaid') + '</span>';
       var queuePill = queuePos ? '<span class="pill pill-gray">#' + queuePos + ' in queue</span>' : (isImmediateSection ? '<span class="pill pill-green">Ready now</span>' : '');
@@ -10420,18 +10444,19 @@
                 : '<button type="button" class="btn btn-secondary btn-small" data-slot-copy="' + o.id + '">📅 Copy slot message</button>')
               : '') +
             (isDone ? '' : '<input type="date" class="schedule-date-input" data-order-id="' + o.id + '" value="' + escapeHtml(o.scheduledDate || '') + '">') +
-            (cups.length > 1 && !isDone
-              ? '<span class="oc-madepill' + (cupsMade >= cups.length ? ' done' : '') + '">' + cupsMade + '/' + cups.length + ' made</span>'
+            (allCups.length > 1 && !isDone
+              ? '<span class="oc-madepill' + (cupsMade >= allCups.length ? ' done' : '') + '">' + cupsMade + '/' + allCups.length + ' made</span>' + (split ? ' <span class="pill pill-blue" style="font-size:10px;">split over ' + orderCupDays(o).length + ' days</span>' : '')
               : '<label style="display:flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); white-space:nowrap;">' +
                   '<input type="checkbox" class="schedule-done-checkbox" data-order-id="' + o.id + '"' + (isDone ? ' checked' : '') + '> Made' +
                 '</label>') +
           '</div>' +
         '</div>' +
-        (cups.length > 1 && !isDone
+        (allCups.length > 1 && !isDone
           ? '<div style="margin-top:8px; border-top:1px solid var(--border);">' + cups.map(function (c) {
-              return '<label style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); font-size:13px; cursor:pointer;">' +
+              return '<label style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); font-size:13px; cursor:pointer; flex-wrap:wrap;">' +
                 '<input type="checkbox" class="schedule-cup-checkbox" data-order-id="' + o.id + '" data-item-idx="' + c.itemIdx + '" data-unit="' + c.unit + '"' + (c.made ? ' checked' : '') + '>' +
-                '<span style="flex:1;">' + escapeHtml(c.label) + '</span>' +
+                '<span style="flex:1; min-width:150px;">' + escapeHtml(c.label) + '</span>' +
+                (c.made ? '' : '<input type="date" class="schedule-cup-date" title="Make this cup on…" data-order-id="' + o.id + '" data-item-idx="' + c.itemIdx + '" data-unit="' + c.unit + '" value="' + escapeHtml(c.date || '') + '" style="width:auto; font-size:12px; padding:3px 6px;">') +
                 (c.made ? '<span class="pill pill-green" style="font-size:11px;">made</span>' : '<span class="muted" style="font-size:11px;">to make</span>') +
               '</label>';
             }).join('') + '</div>'
@@ -10456,7 +10481,7 @@
     }
     dates.forEach(function (d) {
       html += '<div class="form-section-title">' + formatDateLong(d) + ' (' + byDate[d].length + ')</div>' +
-        byDate[d].map(function (o) { return orderRow(o, false); }).join('');
+        byDate[d].map(function (o) { return orderRow(o, false, null, false, d); }).join('');
     });
 
     if (done.length > 0) {
@@ -10517,6 +10542,34 @@
         save();
         renderSchedule();
       }
+    }
+    if (e.target.classList.contains('schedule-cup-date')) {
+      var cdo = state.orders.find(function (o) { return o.id === e.target.getAttribute('data-order-id'); });
+      var cdi = Number(e.target.getAttribute('data-item-idx'));
+      var cdItem = cdo && cdo.items[cdi];
+      var newDay = e.target.value;
+      if (!cdItem || !newDay) return;
+      if (newDay < todayISO() && !confirm('That day has already gone. Put this cup on ' + formatDate(newDay) + ' anyway?')) { e.target.value = cupDate(cdo, cdItem); return; }
+      if ((Number(cdItem.qty) || 0) > 1) {
+        // Split one cup off this line so it can go on its own day.
+        var unit = Number(e.target.getAttribute('data-unit'));
+        var madeHere = Math.min(Number(cdItem.madeQty) || 0, Number(cdItem.qty) || 0);
+        var newMade = unit < madeHere ? 1 : 0;
+        var one = JSON.parse(JSON.stringify(cdItem));
+        one.qty = 1; one.madeQty = newMade; delete one.stockShort;
+        var lt = Math.min(1, Number(cdItem.lidTaken) || 0);
+        if (lt) { one.lidTaken = lt; cdItem.lidTaken = (Number(cdItem.lidTaken) || 0) - lt; } else delete one.lidTaken;
+        cdItem.qty = (Number(cdItem.qty) || 0) - 1;
+        cdItem.madeQty = Math.max(0, madeHere - newMade);
+        if (newDay === cdo.scheduledDate) delete one.makeDate; else one.makeDate = newDay;
+        cdo.items.splice(cdi + 1, 0, one);
+      } else {
+        if (newDay === cdo.scheduledDate) delete cdItem.makeDate; else cdItem.makeDate = newDay;
+      }
+      save();
+      renderAll();
+      showCopiedToast('Cup moved to ' + formatDate(newDay));
+      return;
     }
     if (e.target.classList.contains('schedule-cup-checkbox')) {
       var cupOrder = state.orders.find(function (o) { return o.id === e.target.getAttribute('data-order-id'); });
@@ -13238,7 +13291,9 @@
     state.orders.forEach(function (o) {
       if (o.status === 'cancelled') return;
       var toMake = o.status === 'queueing' && !o.immediate;
-      if (o.scheduledDate && (toMake || (showMade && !o.immediate))) {
+      if (o.scheduledDate && toMake) {
+        orderCupDays(o).forEach(function (dd) { (ordersByDate[dd] = ordersByDate[dd] || []).push(o); });
+      } else if (o.scheduledDate && showMade && !o.immediate) {
         if (!ordersByDate[o.scheduledDate]) ordersByDate[o.scheduledDate] = [];
         ordersByDate[o.scheduledDate].push(o);
       } else if (!o.scheduledDate && !toMake && showMade && !o.immediate && o.madeOn) {
@@ -13273,7 +13328,7 @@
         ? '<div class="cal-chip-row">' +
             dayOrders.slice(0, CAL_CHIP_CAP).map(function (o) {
               var made = !calOrderToMake(o);
-              return '<div class="cal-order-chip' + (made ? ' cal-chip-made' : '') + '" data-cal-order="' + o.id + '" title="' + escapeHtml(o.buyerName || 'Order') + (made ? ' (made)' : '') + '">' + (made ? '✔ ' : (slotState(o) === 'confirmed' ? '✓ ' : '')) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o) + '</div>';
+              return '<div class="cal-order-chip' + (made ? ' cal-chip-made' : '') + '" data-cal-order="' + o.id + '" title="' + escapeHtml(o.buyerName || 'Order') + (made ? ' (made)' : '') + '">' + (made ? '✔ ' : (slotState(o) === 'confirmed' ? '✓ ' : '')) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o, dateStr) + '</div>';
             }).join('') +
             (dayOrders.length > CAL_CHIP_CAP ? '<div class="muted" style="font-size:10px;">+' + (dayOrders.length - CAL_CHIP_CAP) + ' more</div>' : '') +
           '</div>'
@@ -13316,7 +13371,7 @@
             '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">' +
               editDayOrders.map(function (o) {
                 var made = !calOrderToMake(o);
-                return '<div class="cal-order-chip cal-order-chip-lg' + (made ? ' cal-chip-made' : '') + '" data-cal-order="' + o.id + '">' + (made ? '✔ ' : (slotState(o) === 'confirmed' ? '✓ ' : '')) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o) + '</div>';
+                return '<div class="cal-order-chip cal-order-chip-lg' + (made ? ' cal-chip-made' : '') + '" data-cal-order="' + o.id + '">' + (made ? '✔ ' : (slotState(o) === 'confirmed' ? '✓ ' : '')) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o, calEditingDate) + '</div>';
               }).join('') +
             '</div></div>'
         : '';
@@ -13401,11 +13456,11 @@
   }
   function posterSlotsFor(dateStr) {
     // Everything booked for that day — made ones included, so the poster stays complete after making.
-    var list = state.orders.filter(function (o) { return o.status !== 'cancelled' && !o.immediate && (o.scheduledDate === dateStr || (!o.scheduledDate && o.madeOn === dateStr)); })
+    var list = state.orders.filter(function (o) { return o.status !== 'cancelled' && !o.immediate && (o.scheduledDate === dateStr || orderCupsOn(o, dateStr) > 0 || (!o.scheduledDate && o.madeOn === dateStr)); })
       .sort(function (a, b) { return String(a.createdAt || a.date || '').localeCompare(String(b.createdAt || b.date || '')); });
     var slots = [];
     list.forEach(function (o) {
-      var bottles = (o.items || []).filter(isBottleItem).reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0);
+      var bottles = o.scheduledDate ? orderCupsOn(o, dateStr) : (o.items || []).filter(isBottleItem).reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0);
       var name = String(o.buyerName || o.recipientName || 'Customer').trim();
       var digits = posterDigits(o);
       for (var k = 0; k < bottles; k++) slots.push(name + (digits ? ' · ' + digits : ''));
@@ -15811,7 +15866,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-11-22a';
+  var APP_VERSION = '2026-11-27b';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
