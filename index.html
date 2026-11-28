@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-11-27c" />
+<meta name="app-version" content="2026-11-28a" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -13546,15 +13546,17 @@
     return d ? d.slice(-4) : '';
   }
   function posterSlotsFor(dateStr) {
-    // Everything booked for that day — made ones included, so the poster stays complete after making.
-    var list = state.orders.filter(function (o) { return o.status !== 'cancelled' && !o.immediate && (o.scheduledDate === dateStr || orderCupsOn(o, dateStr) > 0 || (!o.scheduledDate && o.madeOn === dateStr)); })
-      .sort(byQueue);
+    // Only cups still to make that day (same as "Orders to make") — made ones drop off.
+    var list = state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && orderCupsOn(o, dateStr) > 0; }).sort(byQueue);
     var slots = [];
     list.forEach(function (o) {
-      var bottles = o.scheduledDate ? orderCupsOn(o, dateStr) : (o.items || []).filter(isBottleItem).reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0);
+      var left = (o.items || []).reduce(function (t, i) {
+        if (!isBottleItem(i) || cupDate(o, i) !== dateStr) return t;
+        return t + Math.max(0, (Number(i.qty) || 0) - Math.min(Number(i.madeQty) || 0, Number(i.qty) || 0));
+      }, 0);
       var name = String(o.buyerName || o.recipientName || 'Customer').trim();
       var digits = posterDigits(o);
-      for (var k = 0; k < bottles; k++) slots.push(name + (digits ? ' · ' + digits : ''));
+      for (var k = 0; k < left; k++) slots.push(name + (digits ? ' · ' + digits : ''));
     });
     return slots;
   }
@@ -15958,7 +15960,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-11-27c';
+  var APP_VERSION = '2026-11-28a';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
