@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-11-27b" />
+<meta name="app-version" content="2026-11-27c" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -5333,7 +5333,7 @@
     var today = todayISO();
     if (day < today) return [];
     var out = [];
-    var making = state.orders.filter(function (o) { return o.status === 'queueing' && (orderCupsOn(o, day) > 0 || (o.scheduledDate === day && !orderTumblerQty(o))); });
+    var making = state.orders.filter(function (o) { return o.status === 'queueing' && (orderCupsOn(o, day) > 0 || (o.scheduledDate === day && !orderTumblerQty(o))); }).sort(byQueue);
     if (making.length) {
       var cups = making.reduce(function (s, o) { return s + orderCupsOn(o, day); }, 0);
       var names = making.map(function (o) { return o.buyerName || 'Unknown'; }).join(', ');
@@ -6757,7 +6757,11 @@
     // than it really is, since this order should have been counted against its actual date.
     // Backdating Date to the real day it happened lets the search look there first, same as if
     // she'd logged it on time.
-    if (!productionDate && !immediate && !alreadyMade) {
+    var payingNow = document.getElementById('of-paid').checked;
+    var freeOrder = ofKind === 'replacement' || validLines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0); }, 0) <= 0;
+    var hasCups = validLines.some(function (l) { var lp = state.products.find(function (pp) { return pp.id === l.productId; }); return lp && lp.type === 'Tumbler'; });
+    var waitForPayment = hasCups && !productionDate && !immediate && !alreadyMade && !payingNow && !freeOrder;
+    if (!productionDate && !immediate && !alreadyMade && !waitForPayment) {
       var autoTumblerQty = validLines.reduce(function (sum, l) {
         var lp = state.products.find(function (pp) { return pp.id === l.productId; });
         return (lp && lp.type === 'Tumbler') ? sum + Number(l.qty) : sum;
@@ -6766,7 +6770,7 @@
         productionDate = nextAvailableProductionDate(autoTumblerQty, date);
       }
     }
-    if (!editingOrderId && !productionDate && !immediate && !alreadyMade) {
+    if (!editingOrderId && !productionDate && !immediate && !alreadyMade && !waitForPayment) {
       if (!confirm("You haven't set a production date for this order — it helps you keep track of scheduling later. Save without one anyway?")) {
         return null;
       }
@@ -6784,6 +6788,7 @@
     var orderNotes = document.getElementById('of-order-notes').value.trim();
     var orderNo = document.getElementById('of-order-no').value.trim();
     var paidChecked = document.getElementById('of-paid').checked;
+    if (waitForPayment) showCopiedToast('Saved — gets a making day once fully paid');
     var depositIn = Math.round((Number(document.getElementById('of-deposit').value) || 0) * 100) / 100;
     var shipInfo = {
       recipientName: document.getElementById('of-recipient-name').value.trim(),
@@ -6843,7 +6848,7 @@
         // Shipping details: only ever filled in or updated from here, never wiped — an empty box
         // leaves whatever she already added (e.g. from the Shipping tab) untouched.
         Object.keys(shipInfo).forEach(function (k) { if (shipInfo[k]) order[k] = shipInfo[k]; });
-        if (paidChecked && !order.paid) { order.paid = true; order.paymentDate = order.paymentDate || todayISO(); }
+        if (paidChecked && !order.paid) { order.paid = true; order.paymentDate = order.paymentDate || todayISO(); order.paidAt = order.paidAt || new Date().toISOString(); }
         if (depositIn > 0 && !paidChecked) { if (depositIn !== depositOf(order)) order.depositDate = todayISO(); order.depositAmount = depositIn; }
         else if (!depositIn) { order.depositAmount = 0; delete order.depositDate; }
         else if (!paidChecked && order.paid) { order.paid = false; }
@@ -6886,6 +6891,7 @@
         depositAmount: (!paidChecked && depositIn > 0) ? depositIn : 0,
         depositDate: (!paidChecked && depositIn > 0) ? todayISO() : '',
         paymentDate: paidChecked ? todayISO() : '',
+        paidAt: paidChecked ? new Date().toISOString() : '',
         paymentRef: '',
         paymentBankName: '',
         // Usually blank until she adds them from the Shipping tab later — unless the customer
@@ -7486,6 +7492,30 @@
     (o.items || []).forEach(function (i) { if (isBottleItem(i)) { var d = cupDate(o, i); if (d && days.indexOf(d) === -1) days.push(d); } });
     if (!days.length && o.scheduledDate) days.push(o.scheduledDate);
     return days.sort();
+  }
+  // Who's made first within a day: her own order (↑ / ↓) if she set one, else who paid first,
+  // else who ordered first.
+  function queueRank(o) {
+    if (o.queueRank != null) return Number(o.queueRank);
+    return Date.parse(o.paidAt || o.createdAt || '') || Date.parse((o.date || '') + 'T00:00:00') || 0;
+  }
+  function byQueue(a, b) { return queueRank(a) - queueRank(b) || String(a.id || '').localeCompare(String(b.id || '')); }
+  function dayQueue(d) {
+    return state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && o.scheduledDate && orderCupDays(o).indexOf(d) !== -1; }).sort(byQueue);
+  }
+  // Orders get their making day once fully paid: ticking Paid gives a waiting order the first
+  // day with room from today, placed after everyone already on that day.
+  function markPaidAndSchedule(o) {
+    if (!o) return '';
+    if (o.paid && !o.paidAt) o.paidAt = new Date().toISOString();
+    if (o.paid && o.status === 'queueing' && !o.scheduledDate && !o.immediate && orderTumblerQty(o) > 0) {
+      o.scheduledDate = nextAvailableProductionDate(orderTumblerQty(o), todayISO());
+      var others = dayQueue(o.scheduledDate).filter(function (x) { return x.id !== o.id; });
+      o.queueRank = others.length ? Math.max.apply(null, others.map(queueRank)) + 1 : Date.now();
+      o.awaitingPayment = false;
+      return o.scheduledDate;
+    }
+    return '';
   }
   function tumblerQtyScheduledOn(dateStr) {
     // Only cups still waiting to be made take up a day's slots — once an order has moved on
@@ -8834,7 +8864,7 @@
       if (v === null) return;
       var amt = Math.round((Number(v) || 0) * 100) / 100;
       if (amt < 0) return;
-      if (amt >= orderTotal(dpo) && amt > 0) { dpo.paid = true; dpo.paymentDate = dpo.paymentDate || todayISO(); dpo.depositAmount = 0; delete dpo.depositDate; }
+      if (amt >= orderTotal(dpo) && amt > 0) { dpo.paid = true; dpo.paymentDate = dpo.paymentDate || todayISO(); markPaidAndSchedule(dpo); dpo.depositAmount = 0; delete dpo.depositDate; }
       else if (amt > 0) { dpo.depositAmount = amt; dpo.depositDate = dpo.depositDate || todayISO(); }
       else { dpo.depositAmount = 0; delete dpo.depositDate; }
       save(); renderAll();
@@ -9025,6 +9055,8 @@
       var order1 = state.orders.find(function (o) { return o.id === id1; });
       if (order1) {
         order1.paid = e.target.checked;
+        var gotDay = order1.paid ? markPaidAndSchedule(order1) : '';
+        if (gotDay) showCopiedToast('Paid — making day ' + formatDate(gotDay));
         save();
         renderOrders();
         renderDashboard();
@@ -10394,6 +10426,54 @@
     return lines;
   }
 
+  function moveInQueue(id, day, dir) {
+    var o = state.orders.find(function (x) { return x.id === id; });
+    if (!o) return;
+    var list = dayQueue(day);
+    var i = list.indexOf(o);
+    if (i === -1) return;
+    var j = dir === 'up' ? i - 1 : i + 1;
+    if (j >= 0 && j < list.length) {
+      // same day: swap places
+      list.forEach(function (x, k) { x.queueRank = k + 1; });
+      var t = list[i].queueRank; list[i].queueRank = list[j].queueRank; list[j].queueRank = t;
+      save(); renderAll();
+      return;
+    }
+    // first / last of the day: move to the day before / after that has room
+    if (orderCupDays(o).length > 1) { alert('This order\'s cups are on different days — change each cup\'s date in its row instead.'); return; }
+    var need = orderTumblerQty(o), cap = Number(state.dailyTumblerCapacity) || 5;
+    var d = new Date(day + 'T00:00:00'), target = '';
+    for (var n = 0; n < 60; n++) {
+      d.setDate(d.getDate() + (dir === 'up' ? -1 : 1));
+      var ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      if (dir === 'up' && ds < todayISO()) break;
+      if (isProductionDay(ds) && cap - tumblerQtyScheduledOn(ds) >= need) { target = ds; break; }
+    }
+    if (!target) { alert(dir === 'up' ? 'No earlier day from today has room for ' + need + ' cup' + (need === 1 ? '' : 's') + '.' : 'No later day has room.'); return; }
+    if (slotState(o) === 'confirmed' && !confirm((o.buyerName || 'This customer') + ' already confirmed ' + formatDate(o.scheduledDate) + '. Move to ' + formatDate(target) + '?')) return;
+    var there = dayQueue(target);
+    o.queueRank = there.length ? (dir === 'up' ? Math.max.apply(null, there.map(queueRank)) + 1 : Math.min.apply(null, there.map(queueRank)) - 1) : Date.now();
+    o.scheduledDate = target;
+    slotOfferSuppressed = true;
+    try { save(); } finally { slotOfferSuppressed = false; }
+    renderAll();
+    showCopiedToast((o.buyerName || 'Order') + ' moved to ' + formatDate(target));
+  }
+  document.addEventListener('click', function (e) {
+    var mv = e.target.closest ? e.target.closest('[data-q-move]') : null;
+    if (mv) { moveInQueue(mv.getAttribute('data-order-id'), mv.getAttribute('data-day'), mv.getAttribute('data-q-move')); return; }
+    var qp = e.target.closest ? e.target.closest('[data-q-paid]') : null;
+    if (qp) {
+      var po = state.orders.find(function (x) { return x.id === qp.getAttribute('data-q-paid'); });
+      if (!po) return;
+      po.paid = true; po.paymentDate = po.paymentDate || todayISO(); po.depositAmount = 0;
+      var gd = markPaidAndSchedule(po);
+      save(); renderAll();
+      showCopiedToast(gd ? 'Paid — making day ' + formatDate(gd) : 'Marked paid');
+    }
+  });
+
   function renderSchedule() {
     var notCancelled = state.orders.filter(function (o) { return o.status !== 'cancelled'; });
     // "To make" = still queueing (plus "ready right away" orders). Anything that has already moved
@@ -10421,10 +10501,11 @@
         byDate[dd].push(o);
       });
     });
+    Object.keys(byDate).forEach(function (dd) { byDate[dd].sort(byQueue); });
     var dates = Object.keys(byDate).sort();
     var isDateFiltered = !!(scheduleFilterFrom || scheduleFilterTo);
 
-    function orderRow(o, isDone, queuePos, isImmediateSection, dayCtx) {
+    function orderRow(o, isDone, queuePos, isImmediateSection, dayCtx, waitingPayRow) {
       var allCups = orderCupLines(o);
       var split = orderCupDays(o).length > 1;
       var cups = (split && dayCtx) ? orderCupLines(o, dayCtx) : allCups;
@@ -10438,6 +10519,9 @@
           '<div class="muted" style="margin-top:2px;">' + escapeHtml(itemsSummary) + '</div>' +
           (o.orderNotes ? '<div style="font-size:12px; margin-top:3px; white-space:pre-wrap;">📝 ' + escapeHtml(o.orderNotes) + '</div>' : '') + '</div>' +
           '<div class="schedule-controls">' + queuePill + paidPill +
+            (waitingPayRow ? '<button type="button" class="btn btn-primary btn-small" data-q-paid="' + o.id + '">✓ Fully paid</button>' : '') +
+            (dayCtx && !isDone ? '<span style="display:inline-flex; gap:2px;"><button type="button" class="btn btn-secondary btn-small" data-q-move="up" data-order-id="' + o.id + '" data-day="' + dayCtx + '" title="Earlier" style="padding:4px 9px;">↑</button>' +
+              '<button type="button" class="btn btn-secondary btn-small" data-q-move="down" data-order-id="' + o.id + '" data-day="' + dayCtx + '" title="Later" style="padding:4px 9px;">↓</button></span>' : '') +
             (!isDone && o.status === 'queueing' && o.scheduledDate
               ? (slotState(o) === 'confirmed' ? '<span class="pill pill-green">✓ Confirmed</span>'
                 : slotState(o) === 'asked' ? '<span class="pill pill-amber">📅 Asked</span><button type="button" class="btn btn-secondary btn-small" data-slot-confirm="' + o.id + '">✓ Confirmed</button>'
@@ -10468,6 +10552,13 @@
     if (readyNow.length > 0) {
       html += '<div class="form-section-title" style="border-top:none; padding-top:0;">✅ Ready now (' + readyNow.length + ')</div>' +
         readyNow.map(function (o) { return orderRow(o, false, null, true); }).join('');
+    }
+    var waitingPay = unscheduled.filter(function (o) { return !orderFullyPaid(o) && orderTotal(o) > 0; });
+    unscheduled = unscheduled.filter(function (o) { return waitingPay.indexOf(o) === -1; });
+    if (waitingPay.length) {
+      html += '<div class="form-section-title" style="border-top:none; padding-top:0;">💰 Waiting for full payment (' + waitingPay.length + ')</div>' +
+        '<div class="muted" style="font-size:12px; margin:-4px 0 8px;">They get a making day when you tick Paid — whoever pays first is made first.</div>' +
+        waitingPay.map(function (o) { return orderRow(o, false, null, false, null, true); }).join('');
     }
     if (unscheduled.length > 0) {
       html += '<div class="form-section-title" style="border-top:' + (readyNow.length > 0 ? '1px solid var(--border)' : 'none') + '; padding-top:' + (readyNow.length > 0 ? '14px' : '0') + ';">Unscheduled (' + unscheduled.length + ')</div>' +
@@ -13317,7 +13408,7 @@
     for (var d = 1; d <= daysInMonth; d++) {
       var dateStr = calYear + '-' + pad2(calMonth + 1) + '-' + pad2(d);
       var isBlocked = state.blockedDates.hasOwnProperty(dateStr);
-      var dayOrders = ordersByDate[dateStr] || [];
+      var dayOrders = (ordersByDate[dateStr] || []).slice().sort(byQueue);
       var dayImmediateOrders = immediateByDate[dateStr] || [];
       var isConflict = isBlocked && dayOrders.some(calOrderToMake);
       var isToday = dateStr === todayStr;
@@ -13457,7 +13548,7 @@
   function posterSlotsFor(dateStr) {
     // Everything booked for that day — made ones included, so the poster stays complete after making.
     var list = state.orders.filter(function (o) { return o.status !== 'cancelled' && !o.immediate && (o.scheduledDate === dateStr || orderCupsOn(o, dateStr) > 0 || (!o.scheduledDate && o.madeOn === dateStr)); })
-      .sort(function (a, b) { return String(a.createdAt || a.date || '').localeCompare(String(b.createdAt || b.date || '')); });
+      .sort(byQueue);
     var slots = [];
     list.forEach(function (o) {
       var bottles = o.scheduledDate ? orderCupsOn(o, dateStr) : (o.items || []).filter(isBottleItem).reduce(function (t, i) { return t + (Number(i.qty) || 0); }, 0);
@@ -13715,6 +13806,7 @@
   function markOrderPaidFromQuickAdd(o) {
     o.paid = true;
     o.paymentDate = o.paymentDate || todayISO();
+    markPaidAndSchedule(o);
     state.chatLog.push({ id: uid(), role: 'bot', ts: new Date().toISOString(), kind: null, costId: null, paidOrderId: o.id,
       text: '✓ Marked ' + (o.buyerName || 'the order') + '\'s order (' + money(orderTotal(o)) + ', ' + formatDate(o.date) + ') as paid.' });
   }
@@ -15866,7 +15958,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-11-27b';
+  var APP_VERSION = '2026-11-27c';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
