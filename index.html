@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-11-28a" />
+<meta name="app-version" content="2026-11-30b" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -378,6 +378,15 @@
   .cal-chip-row { display: flex; flex-wrap: wrap; gap: 3px; }
   .cal-order-chip { font-size: 10px; background: #eaf1fd; color: var(--blue); border-radius: 4px; padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .cal-order-chip-immediate { font-size: 10px; background: #fdf0e0; color: #b5680a; border-radius: 4px; padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .cal-chip-overdue { background: #fdecea !important; color: var(--red) !important; font-weight: 600; }
+  .cal-room-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #2e9e5b; margin-left: 4px; vertical-align: middle; }
+  .cal-cap-full { color: #b5680a !important; font-weight: 600 !important; }
+  .cal-cap-over { color: var(--red) !important; font-weight: 700 !important; }
+  .cal-topline { display: block; width: 100%; text-align: left; font-size: 13px; padding: 8px 12px; margin-bottom: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--card, #fff); cursor: pointer; color: inherit; }
+  .cal-topline.warn { background: #fdecea; border-color: #f3c2bd; color: var(--red); }
+  .cal-topline.pay { background: #fff6e5; border-color: #f1d9a6; color: #8a5a00; }
+  .cal-week-day { padding: 8px 0; border-top: 1px solid var(--border); }
+  .cal-week-cup { font-size: 13px; padding: 2px 0 2px 10px; }
   .cal-chip-made { background: #eef0f3 !important; color: #8a93a0 !important; }
   .cal-showmade { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
   .cal-order-chip-lg { font-size: 13px; padding: 5px 10px; border-radius: 6px; cursor: pointer; white-space: normal; overflow: visible; text-overflow: unset; }
@@ -1208,6 +1217,7 @@
         </span>
         <button type="button" class="of-chip" id="btn-order-sort-toggle"></button>
         <button type="button" class="of-chip" id="btn-order-replacements">🔁 Replacements</button>
+        <button type="button" class="of-chip" id="btn-order-unpaid">💰 Not paid</button>
         <button type="button" class="of-chip" id="btn-order-select-mode">Select</button>
       </div>
       <!-- Older controls kept (hidden) so saved filters and shortcuts keep working. -->
@@ -5704,8 +5714,10 @@
     var nameEl = document.getElementById('of-buyer-name');
     if (nameEl && !nameEl.value.trim() && match.buyerName) nameEl.value = match.buyerName;
     var balance = creditBalanceForKey(match.buyerWhatsapp);
+    // A discount code from the pasted order already uses this credit — don't offer it twice.
+    if (spDiscount && spDiscount.key === normalizeIdentifier(match.buyerWhatsapp)) balance = Math.round((balance - spDiscount.amount) * 100) / 100;
     var parts = '';
-    if (balance > 0) {
+    if (balance > 0.004) {
       parts += '<div>Found a repeat customer — ' + escapeHtml(match.buyerName || 'her') + ' has <strong>' + money(balance) + '</strong> credit from before. ' +
         '<button type="button" class="btn-text" id="btn-apply-credit" data-credit-key="' + escapeHtml(match.buyerWhatsapp) + '" data-credit-amount="' + balance + '" style="font-size:12px;">Apply credit</button></div>';
     }
@@ -5729,6 +5741,12 @@
   document.getElementById('order-filter-bar').addEventListener('click', function (e) {
     if (e.target.id === 'btn-order-sort-toggle') {
       orderSortAscending = !orderSortAscending;
+      renderOrders();
+      return;
+    }
+    if (e.target.id === 'btn-order-unpaid') {
+      orderFilterUnpaid = !orderFilterUnpaid;
+      if (orderFilterUnpaid) orderStage = 'all'; // show every stage, so none is missed
       renderOrders();
       return;
     }
@@ -6367,6 +6385,7 @@
     }
     box.innerHTML = html || '<div class="sp-ok">✓ Filled in. Check everything, then press Save order.</div>';
     document.getElementById('of-smart-paste-wrap').open = false;
+    if (spDiscount && typeof renderRepeatCustomerBanner === 'function') renderRepeatCustomerBanner();
   }
   document.getElementById('btn-smart-paste-fill').addEventListener('click', fillFormFromCatalogueOrder);
   var spCustomer = null, spPasted = null, spDiscount = null;
@@ -7493,6 +7512,45 @@
     if (!days.length && o.scheduledDate) days.push(o.scheduledDate);
     return days.sort();
   }
+  // When every cup ends up on one day, the order's own date follows it (no leftover per-cup
+  // dates), so the order date never says 29th while all its cups are on the 28th.
+  function syncOrderDayToCups(o) {
+    if (!o || !o.scheduledDate) return false;
+    var bottles = (o.items || []).filter(isBottleItem);
+    if (!bottles.length) return false;
+    var days = orderCupDays(o);
+    if (days.length !== 1) return false;
+    var changed = false;
+    if (o.scheduledDate !== days[0]) { o.scheduledDate = days[0]; changed = true; }
+    bottles.forEach(function (i) { if (i.makeDate) { delete i.makeDate; changed = true; } });
+    return changed;
+  }
+  // Cups whose making day has already gone but still aren't made.
+  function overdueCupsOn(o, d) {
+    if (!o || o.status !== 'queueing' || o.immediate || !d || d >= todayISO()) return 0;
+    return (o.items || []).reduce(function (t, i) {
+      if (!isBottleItem(i) || cupDate(o, i) !== d) return t;
+      var q = Number(i.qty) || 0;
+      return t + Math.max(0, q - Math.min(Number(i.madeQty) || 0, q));
+    }, 0);
+  }
+  function orderOverdueCups(o) {
+    return orderCupDays(o).reduce(function (t, d) { return t + overdueCupsOn(o, d); }, 0);
+  }
+  // "Move to today": the overdue cups go to the first working day from today with room.
+  function moveOverdueToToday(id) {
+    var o = state.orders.find(function (x) { return x.id === id; });
+    if (!o) return '';
+    var n = orderOverdueCups(o);
+    if (!n) return '';
+    var today = todayISO();
+    var target = nextAvailableProductionDate(n, today);
+    (o.items || []).forEach(function (i) { if (isBottleItem(i) && cupDate(o, i) < today) i.makeDate = target; });
+    if (o.scheduledDate < today) o.scheduledDate = target;
+    (o.items || []).forEach(function (i) { if (i.makeDate && i.makeDate === o.scheduledDate) delete i.makeDate; });
+    syncOrderDayToCups(o);
+    return target;
+  }
   // Who's made first within a day: her own order (↑ / ↓) if she set one, else who paid first,
   // else who ordered first.
   function queueRank(o) {
@@ -7535,6 +7593,13 @@
   // Nothing moves unless she ticks it and presses Move. Orders the customer already confirmed
   // aren't pre-ticked.
   var slotSnapshot = null, slotOfferSuppressed = false;
+  // One-time tidy: an order whose cups all sit on one day takes that day as its own date
+  // (e.g. order on the 29th, every cup on the 28th → the order says 28th). Cup days don't move.
+  setTimeout(function () {
+    var n = 0;
+    (state.orders || []).forEach(function (o) { if (o.status === 'queueing' && syncOrderDayToCups(o)) n++; });
+    if (n) { slotOfferSuppressed = true; try { save(); } finally { slotOfferSuppressed = false; } if (typeof renderAll === 'function') renderAll(); }
+  }, 0);
   setTimeout(function () { if (!slotSnapshot) slotSnapshot = takeSlotSnapshot(); }, 0);
   function takeSlotSnapshot() {
     var snap = {};
@@ -8198,6 +8263,10 @@
   // just the replacement orders on their own, since they're easy to lose track of buried among
   // all her regular orders once the table gets long.
   var orderFilterType = '';
+  var orderFilterUnpaid = false;
+  // Still owes something: not paid, only a deposit, or an add-on not paid yet. Cancelled and
+  // scam orders aren't money she's waiting for, so they're left out.
+  function orderStillOwes(o) { return o.status !== 'cancelled' && !o.scam && unpaidAmountFor(o) > 0.004; }
   // She asked for a way to find a buyer's earlier, still-unshipped order later (e.g. she typed
   // in an order today, then tomorrow the same buyer orders again before the first one's even
   // shipped) — this lets her search Orders by name/WhatsApp instead of scrolling the whole table.
@@ -8248,6 +8317,12 @@
     if (sortBtn) sortBtn.textContent = orderSortAscending ? '↑ Oldest first' : '↓ Newest first';
     var repBtn = document.getElementById('btn-order-replacements');
     if (repBtn) repBtn.classList.toggle('on', orderFilterType === 'replacement');
+    var upBtn = document.getElementById('btn-order-unpaid');
+    if (upBtn) {
+      var owing = state.orders.filter(orderStillOwes);
+      upBtn.classList.toggle('on', orderFilterUnpaid);
+      upBtn.textContent = '💰 Not paid' + (owing.length ? ' (' + owing.length + ' · ' + money(owing.reduce(function (t, o) { return t + unpaidAmountFor(o); }, 0)) + ')' : '');
+    }
     var selBtn = document.getElementById('btn-order-select-mode');
     if (selBtn) { selBtn.classList.toggle('on', orderSelectMode); selBtn.textContent = orderSelectMode ? 'Done selecting' : 'Select'; }
     var clrBtn = document.getElementById('btn-orderfilter-clear');
@@ -8363,6 +8438,7 @@
       if (orderFilterTo && o.date > orderFilterTo) return false;
       if (orderFilterStatus && o.status !== orderFilterStatus) return false;
       if (orderFilterType === 'replacement' && !o.isReplacement) return false;
+      if (orderFilterUnpaid && !orderStillOwes(o)) return false;
       if (orderSearchText) {
         var needle = orderSearchText.toLowerCase();
         var hay = ((o.buyerName || '') + ' ' + (o.buyerWhatsapp || '') + ' ' + (o.buyerHandle || '') + ' ' + (o.orderNo || '')).toLowerCase();
@@ -10471,6 +10547,22 @@
       var gd = markPaidAndSchedule(po);
       save(); renderAll();
       showCopiedToast(gd ? 'Paid — making day ' + formatDate(gd) : 'Marked paid');
+      return;
+    }
+    var ov = e.target.closest ? e.target.closest('[data-q-overdue]') : null;
+    if (ov) {
+      var od = moveOverdueToToday(ov.getAttribute('data-q-overdue'));
+      if (!od) return;
+      slotOfferSuppressed = true;
+      try { save(); } finally { slotOfferSuppressed = false; }
+      renderAll();
+      showCopiedToast('Moved to ' + formatDate(od) + ' — send them the new date');
+      return;
+    }
+    var jw = e.target.closest ? e.target.closest('[data-jump]') : null;
+    if (jw) {
+      var tgt = document.getElementById(jw.getAttribute('data-jump'));
+      if (tgt && tgt.scrollIntoView) tgt.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   });
 
@@ -10502,10 +10594,12 @@
       });
     });
     Object.keys(byDate).forEach(function (dd) { byDate[dd].sort(byQueue); });
-    var dates = Object.keys(byDate).sort();
+    var todayS = todayISO();
+    var overdueDays = Object.keys(byDate).sort().filter(function (dd) { return dd < todayS && byDate[dd].some(function (o) { return overdueCupsOn(o, dd) > 0; }); });
+    var dates = Object.keys(byDate).sort().filter(function (dd) { return dd >= todayS; });
     var isDateFiltered = !!(scheduleFilterFrom || scheduleFilterTo);
 
-    function orderRow(o, isDone, queuePos, isImmediateSection, dayCtx, waitingPayRow) {
+    function orderRow(o, isDone, queuePos, isImmediateSection, dayCtx, waitingPayRow, overdueRow) {
       var allCups = orderCupLines(o);
       var split = orderCupDays(o).length > 1;
       var cups = (split && dayCtx) ? orderCupLines(o, dayCtx) : allCups;
@@ -10520,14 +10614,17 @@
           (o.orderNotes ? '<div style="font-size:12px; margin-top:3px; white-space:pre-wrap;">📝 ' + escapeHtml(o.orderNotes) + '</div>' : '') + '</div>' +
           '<div class="schedule-controls">' + queuePill + paidPill +
             (waitingPayRow ? '<button type="button" class="btn btn-primary btn-small" data-q-paid="' + o.id + '">✓ Fully paid</button>' : '') +
-            (dayCtx && !isDone ? '<span style="display:inline-flex; gap:2px;"><button type="button" class="btn btn-secondary btn-small" data-q-move="up" data-order-id="' + o.id + '" data-day="' + dayCtx + '" title="Earlier" style="padding:4px 9px;">↑</button>' +
+            (overdueRow ? '<span class="pill pill-red">was ' + escapeHtml(formatDate(dayCtx)) + '</span><button type="button" class="btn btn-primary btn-small" data-q-overdue="' + o.id + '">Move to today</button>' : '') +
+            (dayCtx && !isDone && !overdueRow ? '<span style="display:inline-flex; gap:2px;"><button type="button" class="btn btn-secondary btn-small" data-q-move="up" data-order-id="' + o.id + '" data-day="' + dayCtx + '" title="Earlier" style="padding:4px 9px;">↑</button>' +
               '<button type="button" class="btn btn-secondary btn-small" data-q-move="down" data-order-id="' + o.id + '" data-day="' + dayCtx + '" title="Later" style="padding:4px 9px;">↓</button></span>' : '') +
-            (!isDone && o.status === 'queueing' && o.scheduledDate
+            (!isDone && !overdueRow && o.status === 'queueing' && o.scheduledDate
               ? (slotState(o) === 'confirmed' ? '<span class="pill pill-green">✓ Confirmed</span>'
                 : slotState(o) === 'asked' ? '<span class="pill pill-amber">📅 Asked</span><button type="button" class="btn btn-secondary btn-small" data-slot-confirm="' + o.id + '">✓ Confirmed</button>'
                 : '<button type="button" class="btn btn-secondary btn-small" data-slot-copy="' + o.id + '">📅 Copy slot message</button>')
               : '') +
-            (isDone ? '' : '<input type="date" class="schedule-date-input" data-order-id="' + o.id + '" value="' + escapeHtml(o.scheduledDate || '') + '">') +
+            (isDone || overdueRow ? '' : split
+              ? '<span class="pill pill-blue" title="Cups are on different days — change each cup\'s date below">Split</span>'
+              : '<input type="date" class="schedule-date-input" data-order-id="' + o.id + '" value="' + escapeHtml(o.scheduledDate || '') + '">') +
             (allCups.length > 1 && !isDone
               ? '<span class="oc-madepill' + (cupsMade >= allCups.length ? ' done' : '') + '">' + cupsMade + '/' + allCups.length + ' made</span>' + (split ? ' <span class="pill pill-blue" style="font-size:10px;">split over ' + orderCupDays(o).length + ' days</span>' : '')
               : '<label style="display:flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); white-space:nowrap;">' +
@@ -10549,6 +10646,20 @@
     }
 
     var html = scheduleFilterBarHtml();
+    if (overdueDays.length) {
+      var ovSeen = {};
+      var ovRows = [];
+      overdueDays.forEach(function (dd) {
+        byDate[dd].forEach(function (o) {
+          if (ovSeen[o.id] || overdueCupsOn(o, dd) <= 0) return;
+          ovSeen[o.id] = true;
+          ovRows.push(orderRow(o, false, null, false, dd, false, true));
+        });
+      });
+      html += '<div class="form-section-title" id="sched-overdue" style="border-top:none; padding-top:0; color:var(--red);">⚠️ Overdue (' + ovRows.length + ')</div>' +
+        '<div class="muted" style="font-size:12px; margin:-4px 0 8px;">Their making day has passed but the cups aren\'t ticked made. Tick Made if done, or move them to the next day with room.</div>' +
+        ovRows.join('');
+    }
     if (readyNow.length > 0) {
       html += '<div class="form-section-title" style="border-top:none; padding-top:0;">✅ Ready now (' + readyNow.length + ')</div>' +
         readyNow.map(function (o) { return orderRow(o, false, null, true); }).join('');
@@ -10556,7 +10667,7 @@
     var waitingPay = unscheduled.filter(function (o) { return !orderFullyPaid(o) && orderTotal(o) > 0; });
     unscheduled = unscheduled.filter(function (o) { return waitingPay.indexOf(o) === -1; });
     if (waitingPay.length) {
-      html += '<div class="form-section-title" style="border-top:none; padding-top:0;">💰 Waiting for full payment (' + waitingPay.length + ')</div>' +
+      html += '<div class="form-section-title" id="sched-waiting-pay" style="border-top:none; padding-top:0;">💰 Waiting for full payment (' + waitingPay.length + ')</div>' +
         '<div class="muted" style="font-size:12px; margin:-4px 0 8px;">They get a making day when you tick Paid — whoever pays first is made first.</div>' +
         waitingPay.map(function (o) { return orderRow(o, false, null, false, null, true); }).join('');
     }
@@ -10564,10 +10675,10 @@
       html += '<div class="form-section-title" style="border-top:' + (readyNow.length > 0 ? '1px solid var(--border)' : 'none') + '; padding-top:' + (readyNow.length > 0 ? '14px' : '0') + ';">Unscheduled (' + unscheduled.length + ')</div>' +
         unscheduled.map(function (o, idx) { return orderRow(o, false, idx + 1); }).join('');
     }
-    if (dates.length === 0 && unscheduled.length === 0 && readyNow.length === 0 && done.length === 0 && !isDateFiltered) {
+    if (dates.length === 0 && !overdueDays.length && unscheduled.length === 0 && readyNow.length === 0 && done.length === 0 && !isDateFiltered) {
       html += '<div class="empty">No active orders yet.</div>';
     }
-    if (dates.length === 0 && isDateFiltered) {
+    if (dates.length === 0 && !overdueDays.length && isDateFiltered) {
       html += '<div class="empty">Nothing scheduled in this date range.</div>';
     }
     dates.forEach(function (d) {
@@ -10657,6 +10768,7 @@
       } else {
         if (newDay === cdo.scheduledDate) delete cdItem.makeDate; else cdItem.makeDate = newDay;
       }
+      syncOrderDayToCups(cdo);
       save();
       renderAll();
       showCopiedToast('Cup moved to ' + formatDate(newDay));
@@ -13359,6 +13471,78 @@
     '</div>';
   }
 
+  // 📅 on a chip = this customer hasn't been sent their slot date yet (today or later only).
+  function calNeedsSlotMsg(o) {
+    return !!(o && o.status === 'queueing' && !o.immediate && o.scheduledDate && o.scheduledDate >= todayISO() && !slotState(o));
+  }
+  function calChipMark(o) {
+    if (slotState(o) === 'confirmed') return '✓ ';
+    return calNeedsSlotMsg(o) ? '📅 ' : '';
+  }
+  function copyAllSlotMessages(day) {
+    var list = state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && o.scheduledDate === day && slotState(o) !== 'confirmed'; }).sort(byQueue);
+    if (!list.length) return;
+    var txt = list.map(function (o) {
+      var wa = String(o.buyerWhatsapp || '').trim();
+      return '▶ ' + (o.buyerName || 'Customer') + (wa ? ' (' + wa + ')' : '') + '\n' + slotMessageFor(o);
+    }).join('\n\n');
+    window.__lastCopiedText = txt;
+    copyTextWithToast(txt, list.length + ' slot messages copied');
+    list.forEach(function (o) { if (o.slotFor !== o.scheduledDate) o.slotConfirmed = false; o.slotFor = o.scheduledDate; o.slotAsked = true; });
+    save(); renderAll();
+  }
+  var calWeekOpen = (function () { try { return localStorage.getItem('sipsCalWeekOpen') === '1'; } catch (e) { return false; } })();
+  function patternLabelOf(v) {
+    if (!v) return '';
+    var pt = (typeof TUMBLER_PATTERNS !== 'undefined' ? TUMBLER_PATTERNS : []).find(function (x) { return x.value === v; });
+    return pt ? pt.label : v;
+  }
+  // This week: the next 7 days from today, each day's cups still to make, in making order.
+  function calWeekHtml() {
+    var today = todayISO();
+    var cap = Number(state.dailyTumblerCapacity) || 5;
+    var body = '';
+    if (calWeekOpen) {
+      var d0 = new Date(today + 'T00:00:00');
+      for (var k = 0; k < 7; k++) {
+        var dt = new Date(d0); dt.setDate(d0.getDate() + k);
+        var ds = isoLocal(dt);
+        var off = !isProductionDay(ds);
+        var used = tumblerQtyScheduledOn(ds);
+        var cups = [];
+        state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && orderCupsOn(o, ds) > 0; }).sort(byQueue).forEach(function (o) {
+          orderCupLines(o, ds).forEach(function (c) {
+            if (c.made) return;
+            var it = o.items[c.itemIdx] || {};
+            var pat = patternLabelOf(it.pattern);
+            cups.push('<div class="cal-week-cup">• <b>' + escapeHtml(o.buyerName || 'Customer') + '</b> — ' + escapeHtml(c.label) + (pat ? ' · ' + escapeHtml(pat) : ' · <span style="color:var(--red);">style not picked</span>') + '</div>');
+          });
+        });
+        body += '<div class="cal-week-day"><div style="display:flex; justify-content:space-between; font-size:13px;"><b>' + escapeHtml(slotDateLabel(ds)) + (ds === today ? ' (today)' : '') + '</b>' +
+          '<span class="muted' + (used > cap ? ' cal-cap-over' : used === cap ? ' cal-cap-full' : '') + '">' + (off && !used ? 'Day off' : used + '/' + cap + (off ? ' · day off' : '')) + '</span></div>' +
+          (cups.length ? cups.join('') : '<div class="muted" style="font-size:12px; padding-left:10px;">' + (off ? '' : 'Nothing to make') + '</div>') + '</div>';
+      }
+    }
+    return '<div class="card" style="margin-bottom:10px;">' +
+      '<button type="button" class="btn-text" data-cal-week="1" style="font-weight:600; font-size:14px;">' + (calWeekOpen ? '▾' : '▸') + ' 🗓 This week</button>' +
+      (calWeekOpen ? '<div style="margin-top:6px;">' + body + '</div>' : '') + '</div>';
+  }
+  function calTopLinesHtml() {
+    var today = todayISO();
+    var html = '';
+    var late = state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && orderOverdueCups(o) > 0; });
+    if (late.length) {
+      var lc = late.reduce(function (t, o) { return t + orderOverdueCups(o); }, 0);
+      html += '<button type="button" class="cal-topline warn" data-jump="sched-overdue">⚠️ ' + lc + ' cup' + (lc === 1 ? '' : 's') + ' overdue (' + late.length + ' order' + (late.length === 1 ? '' : 's') + ') — tap to see ›</button>';
+    }
+    var waiting = state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && !o.scheduledDate && !orderFullyPaid(o) && orderTotal(o) > 0; });
+    if (waiting.length) {
+      var owe = waiting.reduce(function (t, o) { return t + unpaidAmountFor(o); }, 0);
+      html += '<button type="button" class="cal-topline pay" data-jump="sched-waiting-pay">💰 ' + waiting.length + ' order' + (waiting.length === 1 ? '' : 's') + ' waiting for payment' + (owe > 0 ? ' · ' + money(owe) : '') + ' — tap to see ›</button>';
+    }
+    return html;
+  }
+
   function renderCalendar() {
     renderCupsToMake();
     var container = document.getElementById('calendar-content');
@@ -13419,7 +13603,8 @@
         ? '<div class="cal-chip-row">' +
             dayOrders.slice(0, CAL_CHIP_CAP).map(function (o) {
               var made = !calOrderToMake(o);
-              return '<div class="cal-order-chip' + (made ? ' cal-chip-made' : '') + '" data-cal-order="' + o.id + '" title="' + escapeHtml(o.buyerName || 'Order') + (made ? ' (made)' : '') + '">' + (made ? '✔ ' : (slotState(o) === 'confirmed' ? '✓ ' : '')) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o, dateStr) + '</div>';
+              var late = !made && overdueCupsOn(o, dateStr) > 0;
+              return '<div class="cal-order-chip' + (made ? ' cal-chip-made' : '') + (late ? ' cal-chip-overdue' : '') + '" data-cal-order="' + o.id + '" title="' + escapeHtml(o.buyerName || 'Order') + (made ? ' (made)' : late ? ' (overdue, not made yet)' : calNeedsSlotMsg(o) ? ' (slot message not sent yet)' : '') + '">' + (made ? '✔ ' : late ? '⚠ ' : calChipMark(o)) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o, dateStr) + '</div>';
             }).join('') +
             (dayOrders.length > CAL_CHIP_CAP ? '<div class="muted" style="font-size:10px;">+' + (dayOrders.length - CAL_CHIP_CAP) + ' more</div>' : '') +
           '</div>'
@@ -13435,10 +13620,16 @@
       var blockedTag = isBlocked ? '<span class="cal-blocked-tag">Personal</span>' : '';
       var noteText = (isBlocked && state.blockedDates[dateStr]) ? '<div class="muted" style="font-size:10px;">' + escapeHtml(state.blockedDates[dateStr]) + '</div>' : '';
       cellsHtml += '<div class="' + classes + '" data-cal-day="' + dateStr + '">' +
-        '<div class="cal-daynum" style="display:flex; justify-content:space-between; align-items:baseline;"><span>' + d + '</span>' + (function () {
+        (function () {
           var used = tumblerQtyScheduledOn(dateStr);
-          return (used && !isBlocked) ? '<span class="muted" style="font-size:10px; font-weight:400;" title="Cups booked / daily limit">' + used + '/' + (state.dailyTumblerCapacity || 5) + '</span>' : '';
-        })() + '</div>' +
+          var cap = Number(state.dailyTumblerCapacity) || 5;
+          var room = dateStr >= todayStr && isProductionDay(dateStr) && used < cap;
+          var capCls = used > cap ? ' cal-cap-over' : used === cap ? ' cal-cap-full' : '';
+          var capTitle = used > cap ? 'Over the daily limit by ' + (used - cap) : used === cap ? 'Full' : 'Cups booked / daily limit';
+          return '<div class="cal-daynum" style="display:flex; justify-content:space-between; align-items:baseline;"><span>' + d +
+            (room ? '<span class="cal-room-dot" title="' + (cap - used) + ' free slot' + (cap - used === 1 ? '' : 's') + '"></span>' : '') + '</span>' +
+            ((used && !isBlocked) ? '<span class="muted' + capCls + '" style="font-size:10px; font-weight:400;" title="' + capTitle + '">' + used + '/' + cap + '</span>' : '') + '</div>';
+        })() +
         blockedTag +
         noteText +
         chipsHtml +
@@ -13462,9 +13653,26 @@
             '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">' +
               editDayOrders.map(function (o) {
                 var made = !calOrderToMake(o);
-                return '<div class="cal-order-chip cal-order-chip-lg' + (made ? ' cal-chip-made' : '') + '" data-cal-order="' + o.id + '">' + (made ? '✔ ' : (slotState(o) === 'confirmed' ? '✓ ' : '')) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o, calEditingDate) + '</div>';
+                var late = !made && overdueCupsOn(o, calEditingDate) > 0;
+                return '<div class="cal-order-chip cal-order-chip-lg' + (made ? ' cal-chip-made' : '') + (late ? ' cal-chip-overdue' : '') + '" data-cal-order="' + o.id + '">' + (made ? '✔ ' : late ? '⚠ ' : calChipMark(o)) + escapeHtml(o.buyerName || 'Order') + calCupsSuffix(o, calEditingDate) + '</div>';
               }).join('') +
             '</div></div>'
+        : '';
+      var slotList = calEditingDate >= todayStr ? editDayOrders.filter(function (o) { return calOrderToMake(o) && o.scheduledDate === calEditingDate; }).sort(byQueue) : [];
+      var slotPending = slotList.filter(function (o) { return slotState(o) !== 'confirmed'; });
+      var slotListHtml = slotList.length
+        ? '<div style="grid-column: 1 / -1;"><label class="field-label">📅 Slot messages</label>' +
+            slotList.map(function (o) {
+              var st = slotState(o);
+              return '<div style="display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--border); font-size:13px;">' +
+                '<span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + '</span>' +
+                (st === 'confirmed' ? '<span class="pill pill-green" style="font-size:11px;">✓ Confirmed</span>'
+                  : (st === 'asked' ? '<span class="pill pill-amber" style="font-size:11px;">📅 Asked</span><button type="button" class="btn btn-secondary btn-small" data-slot-confirm="' + o.id + '">✓ Confirmed</button>' : '') +
+                    '<button type="button" class="btn btn-secondary btn-small" data-slot-copy="' + o.id + '">' + (st === 'asked' ? 'Copy again' : '📅 Copy') + '</button>') +
+              '</div>';
+            }).join('') +
+            (slotPending.length > 1 ? '<button type="button" class="btn btn-secondary btn-small" data-cal-slot-all="1" style="margin-top:8px;">Copy all slot messages (' + slotPending.length + ')</button>' : '') +
+          '</div>'
         : '';
       var immediateListHtml = editDayImmediateOrders.length
         ? '<div style="grid-column: 1 / -1;"><label class="field-label">⚡ Ready now, placed this day (' + editDayImmediateOrders.length + ')</label>' +
@@ -13478,6 +13686,7 @@
       editPanelHtml = '<div class="order-edit-grid" style="margin-top:14px;">' +
           '<div style="grid-column: 1 / -1; font-weight:600; font-size:13px;">Editing ' + escapeHtml(formatDateLong(calEditingDate)) + '</div>' +
           ordersListHtml +
+          slotListHtml +
           immediateListHtml +
           (isDayOffForPoster ? '' : calPosterHtml(calEditingDate)) +
           '<div class="field-block checkbox-row" style="padding-top:0;">' +
@@ -13514,7 +13723,9 @@
       '</div>' +
     '</div>';
     container.innerHTML =
+      calTopLinesHtml() +
       productionSettingsHtml +
+      calWeekHtml() +
       '<div class="card">' +
         '<div class="cal-header">' +
           '<button class="btn btn-secondary btn-small" data-cal-prev="1">‹ Prev</button>' +
@@ -13527,6 +13738,10 @@
         '<div class="cal-legend">' +
           '<span><span class="cal-dot" style="background:var(--blue);"></span> Order to make</span>' +
           (showMade ? '<span><span class="cal-dot" style="background:#cfd6e0;"></span> ✔ Already made</span><span><span class="cal-dot" style="background:#b5680a;"></span> ⚡ Ready now (placed this day)</span>' : '') +
+          '<span><span class="cal-dot" style="background:var(--red);"></span> ⚠ Overdue (day passed, not made)</span>' +
+          '<span>📅 Slot message not sent yet</span>' +
+          '<span><span class="cal-room-dot" style="margin:0;"></span> Has free slots</span>' +
+          '<span><b style="color:#b5680a;">5/5</b> full · <b style="color:var(--red);">6/5</b> over</span>' +
           '<span><span class="cal-dot" style="background:#c9c2dd;"></span> Personal day (click a day to edit)</span>' +
           '<span><span class="cal-dot" style="background:var(--red);"></span> Conflict — order scheduled on a personal day</span>' +
           '<label class="cal-showmade"><input type="checkbox" id="cal-show-made"' + (showMade ? ' checked' : '') + '> Show made orders</label>' +
@@ -13684,6 +13899,8 @@
       return;
     }
     if (e.target.getAttribute('data-cal-save')) { saveCalendarEdit(); return; }
+    if (e.target.getAttribute('data-cal-slot-all')) { copyAllSlotMessages(calEditingDate); return; }
+    if (e.target.getAttribute('data-cal-week')) { calWeekOpen = !calWeekOpen; try { localStorage.setItem('sipsCalWeekOpen', calWeekOpen ? '1' : '0'); } catch (er) {} renderCalendar(); return; }
     if (e.target.getAttribute('data-cal-cancel')) { calEditingDate = null; renderCalendar(); return; }
     if (e.target.getAttribute('data-cal-clear')) {
       if (confirm('Clear the personal-day info for ' + formatDateLong(calEditingDate) + '? This will unmark it and remove the note.')) {
@@ -15960,7 +16177,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-11-28a';
+  var APP_VERSION = '2026-11-30b';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
