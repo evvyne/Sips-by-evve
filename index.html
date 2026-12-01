@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-01b" />
+<meta name="app-version" content="2026-12-02a" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -225,6 +225,42 @@
   .header-actions-left { display: flex; align-items: center; gap: 8px; }
   .action-divider { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
   main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
+  .nav-groups button { white-space: nowrap; }
+  .settings-links { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .settings-links .btn-text { font-size: 14px; text-align: left; }
+  .td-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .td-stat { background: #f4f6f9; border-radius: 10px; padding: 10px 12px; }
+  .td-stat .l { font-size: 12px; color: var(--muted); }
+  .td-stat .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .td-stat.warn { background: #fff6e5; } .td-stat.warn .v, .td-stat.warn .l { color: #8a5a00; }
+  .td-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .td-card { margin-bottom: 14px; }
+  .td-card h3 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+  .td-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+  .td-row .sub { font-size: 12px; color: var(--muted); }
+  .td-row input[type=checkbox] { width: 18px; height: 18px; flex: none; }
+  .td-check { border-color: #f3c2bd; }
+  .td-check h3 { color: var(--red); }
+  @media (max-width: 720px) { .td-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .td-cols { grid-template-columns: 1fr; } }
+  @media (max-width: 899px) {
+    .nav-groups { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+    nav { flex-wrap: nowrap; overflow-x: auto; width: 100%; }
+    nav button { white-space: nowrap; }
+  }
+  @media (min-width: 900px) {
+    header { position: fixed; top: 0; left: 0; bottom: 0; width: 212px; border-bottom: none; border-right: 1px solid var(--border); overflow-y: auto; }
+    .header-inner { flex-direction: column; align-items: stretch; justify-content: flex-start; flex-wrap: nowrap; padding: 16px 12px; max-width: none; gap: 12px; }
+    .brand-row { flex-direction: column; align-items: flex-start; gap: 6px; }
+    .nav-groups { flex-direction: column; gap: 2px; }
+    .nav-groups button { text-align: left; border: none; background: transparent; padding: 8px 10px; border-radius: 8px; font-size: 14px; width: 100%; }
+    .nav-groups button:hover:not(.active) { background: #f1f3f7; }
+    .nav-groups button.active { background: #eef4ff; color: var(--blue); font-weight: 600; }
+    .nav-groups nav { flex-direction: column; gap: 0; margin: 2px 0 6px 22px; padding-left: 8px; border-left: 2px solid var(--border); }
+    .nav-groups nav button { text-align: left; background: transparent; color: var(--muted); padding: 5px 8px; font-size: 13px; border-radius: 6px; }
+    .nav-groups nav button.active { background: transparent; color: var(--blue); font-weight: 600; }
+    main, footer { margin-left: 212px; }
+    #version-update-banner { margin-left: 212px; }
+  }
   .page { display: none; }
   .page.active { display: block; }
   .page-header {
@@ -502,28 +538,35 @@
     <div class="card" id="viewer-access-panel" style="display:none; margin-bottom:12px;"></div>
     <!-- Menu is grouped: pick a group on the top row, its pages show on the row below. -->
     <div class="nav-groups" id="nav-groups">
-      <button type="button" data-navgroup="orders">Orders</button>
-      <button type="button" data-navgroup="stock">Stock &amp; Costs</button>
-      <button type="button" data-navgroup="reports">Reports</button>
-      <button type="button" data-navgroup="quickadd">Quick Add</button>
+      <button type="button" data-navgroup="today">🏠 Today</button>
+      <button type="button" data-navgroup="orders">🧾 Orders</button>
+      <button type="button" data-navgroup="calendar">📅 Calendar</button>
+      <button type="button" data-navgroup="shipping">🚚 Shipping</button>
+      <button type="button" data-navgroup="money">💰 Money</button>
+      <button type="button" data-navgroup="stock">📦 Stock</button>
+      <button type="button" data-navgroup="customers">👥 Customers</button>
+      <button type="button" data-navgroup="quickadd">⚡ Quick Add</button>
       <button type="button" data-navgroup="todo">📝 To-do</button>
+      <button type="button" data-navgroup="settings">⚙️ Settings</button>
     </div>
     <nav>
-      <button data-tab="dashboard" data-group="reports" class="active">Dashboard</button>
-      <button data-tab="monthly" data-group="reports">Monthly Report</button>
-      <button data-tab="alerts" data-group="reports">Alerts</button>
-      <button data-tab="producttotals" data-group="reports">Product Totals</button>
-      <button data-tab="history" data-group="reports">Data History</button>
+      <button data-tab="today" data-group="today" class="active">Today</button>
       <button data-tab="orders" data-group="orders">Orders</button>
-      <button data-tab="shipping" data-group="orders">Shipping</button>
-      <button data-tab="customers" data-group="orders">Customers</button>
-      <button data-tab="calendar" data-group="orders">Calendar</button>
-      <button data-tab="inventory" data-group="stock">Inventory</button>
-      <button data-tab="costs" data-group="stock">Costs</button>
-      <button data-tab="testing" data-group="stock">Testing</button>
-      <button data-tab="wastage" data-group="stock">Wastage</button>
+      <button data-tab="calendar" data-group="calendar">Calendar</button>
+      <button data-tab="shipping" data-group="shipping">Shipping</button>
+      <button data-tab="dashboard" data-group="money">Overview</button>
+      <button data-tab="costs" data-group="money">Costs</button>
+      <button data-tab="monthly" data-group="money">Monthly report</button>
+      <button data-tab="producttotals" data-group="money">Product totals</button>
+      <button data-tab="wastage" data-group="money">Wastage</button>
+      <button data-tab="testing" data-group="money">Testing</button>
+      <button data-tab="alerts" data-group="money">Alerts</button>
+      <button data-tab="history" data-group="money">Data history</button>
+      <button data-tab="inventory" data-group="stock">Stock</button>
+      <button data-tab="customers" data-group="customers">Customers</button>
       <button data-tab="quickadd" data-group="quickadd">Quick Add</button>
       <button data-tab="todo" data-group="todo">To-do</button>
+      <button data-tab="settings" data-group="settings">Settings</button>
     </nav>
     <div class="header-actions">
       <div class="header-actions-left">
@@ -544,12 +587,31 @@
   <div id="simple-home-bar" style="display:none; margin-bottom:14px;">
     <button type="button" class="btn btn-secondary" id="btn-simple-home" style="font-size:16px; padding:10px 18px;">← Home</button>
   </div>
+  <section class="page active" id="page-today">
+    <div class="page-header"><h1 id="today-title">Today</h1><button class="btn btn-primary" id="btn-today-new-order">+ New order</button></div>
+    <div id="today-content"></div>
+  </section>
+
+  <section class="page" id="page-settings">
+    <div class="page-header"><h1>⚙️ Settings</h1></div>
+    <div class="card" style="margin-bottom:12px;"><div style="font-weight:600; margin-bottom:8px;">Your data</div><div id="settings-account" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;"></div>
+      <div class="muted" style="font-size:12px; margin-top:8px;">Export makes a backup file. Import replaces everything with a backup file.</div></div>
+    <div class="card" style="margin-bottom:12px;"><div style="font-weight:600; margin-bottom:6px;">Shortcuts</div>
+      <div class="settings-links">
+        <button type="button" class="btn-text" data-settings-go="calendar">📅 Days off, daily limit, auto-move unfinished cups <span class="muted">(Calendar)</span></button>
+        <button type="button" class="btn-text" data-slot-edit="1">💬 Slot date message</button>
+        <button type="button" class="btn-text" data-settings-go="history">🕘 Data history (restore an older version)</button>
+        <button type="button" class="btn-text" data-settings-go="dashboard">💵 Starting capital <span class="muted">(Money → Overview)</span></button>
+      </div></div>
+    <div class="card" style="margin-bottom:12px;"><div style="font-weight:600; margin-bottom:6px;">Viewer access</div><div id="settings-viewer"></div></div>
+  </section>
+
   <section class="page" id="page-simple">
     <div id="simple-content"></div>
   </section>
 
   <!-- DASHBOARD -->
-  <section class="page active" id="page-dashboard">
+  <section class="page" id="page-dashboard">
     <div class="page-header"><h1>Dashboard</h1></div>
     <div id="dashboard-content"></div>
   </section>
@@ -2002,7 +2064,7 @@
   // link, Simple mode...), because this runs at the end of every renderAll().
   function updateNavGroups() {
     var activeBtn = document.querySelector('nav button.active');
-    var group = activeBtn ? activeBtn.getAttribute('data-group') : 'reports';
+    var group = activeBtn ? activeBtn.getAttribute('data-group') : 'today';
     var inGroup = 0;
     document.querySelectorAll('nav button').forEach(function (b) {
       var show = b.getAttribute('data-group') === group;
@@ -5554,7 +5616,7 @@
     try { localStorage.setItem(SIMPLE_MODE_KEY, simpleMode ? '1' : '0'); } catch (e) {}
     document.body.classList.toggle('simple-mode', simpleMode);
     simpleRestockOpen = false;
-    goToPage(simpleMode ? 'simple' : 'dashboard');
+    goToPage(simpleMode ? 'simple' : 'today');
   }
   function updateSimpleBar() {
     var bar = document.getElementById('simple-home-bar');
@@ -16140,8 +16202,137 @@
   });
 
   // ================= RENDER ALL =================
+  // ---------- Today: everything for the day on one page ----------
+  function todayLines(o, d) {
+    var cups = orderCupLines(o, d);
+    var single = orderCupLines(o).length <= 1;
+    return cups.filter(function (c) { return !c.made; }).map(function (c) {
+      var it = (o.items || [])[c.itemIdx] || {};
+      var pat = typeof patternLabelOf === 'function' ? patternLabelOf(it.pattern) : (it.pattern || '');
+      return '<label class="td-row"><input type="checkbox" class="td-made" data-order-id="' + o.id + '" data-item-idx="' + c.itemIdx + '" data-unit="' + c.unit + '" data-single="' + (single ? 1 : 0) + '">' +
+        '<span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">' + escapeHtml(c.label) + (pat ? ' · ' + escapeHtml(pat) : ' · <span style="color:var(--red);">style not picked</span>') + '</div></span>' +
+        (cupDate(o, it) < todayISO() || (state.lastRoll && state.lastRoll.on === todayISO() && state.lastRoll.ids.indexOf(o.id) !== -1) ? '<span class="pill pill-amber" style="font-size:11px;">late</span>' : '') + '</label>';
+    }).join('');
+  }
+  function renderToday() {
+    var el = document.getElementById('today-content');
+    if (!el) return;
+    var today = todayISO();
+    var dt = new Date(today + 'T00:00:00');
+    var title = document.getElementById('today-title');
+    if (title) title.textContent = 'Today · ' + dt.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+    var cap = Number(state.dailyTumblerCapacity) || 5;
+    var working = isProductionDay(today);
+    var used = tumblerQtyScheduledOn(today);
+    var active = state.orders.filter(function (o) { return o.status !== 'cancelled' && !o.scam; });
+    var toShip = active.filter(function (o) { return o.status === 'ready to ship' || o.status === 'order shipment'; });
+    var owedByCustomers = active.reduce(function (t, o) { return t + unpaidAmountFor(o); }, 0);
+    var owedToYou = unclaimedOwnerAmount();
+    var html = '<div class="td-grid">' +
+      '<div class="td-stat"><div class="l">To make today</div><div class="v">' + (working ? used + ' / ' + cap : (used ? used + ' · day off' : 'Day off')) + '</div></div>' +
+      '<div class="td-stat"><div class="l">To ship</div><div class="v">' + toShip.length + '</div></div>' +
+      '<div class="td-stat' + (owedByCustomers > 0 ? ' warn' : '') + '"><div class="l">To collect</div><div class="v">' + money(owedByCustomers) + '</div></div>' +
+      '<div class="td-stat"><div class="l">Owed to you</div><div class="v">' + money(owedToYou) + '</div></div></div>';
+    // things that look wrong
+    var checks = [];
+    active.forEach(function (o) {
+      var total = orderTotal(o);
+      if (total < -0.004) checks.push({ o: o, text: 'total is below RM0 (' + money(total) + ')', btn: '' });
+      if (!o.isReplacement && !o.isGiftOrder && total > 0 && unpaidAmountFor(o) > 0.004 && ['shipped', 'delivered'].indexOf(o.status) !== -1)
+        checks.push({ o: o, text: o.status + ' but ' + money(unpaidAmountFor(o)) + ' not paid', btn: !o.paid ? '<button type="button" class="btn btn-secondary btn-small" data-today-paid="' + o.id + '">Mark paid</button>' : '' });
+      if (o.status === 'queueing' && !o.immediate && orderOverdueCups(o) > 0)
+        checks.push({ o: o, text: 'cup was due ' + formatDate(orderCupDays(o)[0]) + ', not made', btn: '<button type="button" class="btn btn-secondary btn-small" data-q-overdue="' + o.id + '">Move to today</button>' });
+    });
+    var credSeen = {};
+    (state.customerCredits || []).forEach(function (c) { credSeen[c.key] = (credSeen[c.key] || 0) + (Number(c.amount) || 0); });
+    Object.keys(credSeen).forEach(function (k) { if (credSeen[k] < -0.004) checks.push({ o: null, text: 'customer credit below RM0 for ' + k + ' (' + money(credSeen[k]) + ')', btn: '' }); });
+    if (checks.length) {
+      html += '<div class="card td-card td-check"><h3>⚠️ Check these (' + checks.length + ')</h3>' + checks.slice(0, 12).map(function (c) {
+        return '<div class="td-row"><span style="flex:1;">' + (c.o ? '<b>' + escapeHtml(c.o.buyerName || 'Order') + '</b> · ' : '') + escapeHtml(c.text) + '</span>' + c.btn +
+          (c.o ? '<button type="button" class="btn-text" data-today-open="' + c.o.id + '">Open</button>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    if (state.lastRoll && state.lastRoll.on === today && state.lastRoll.ids && state.lastRoll.ids.length) {
+      var rolled = state.orders.filter(function (o) { return state.lastRoll.ids.indexOf(o.id) !== -1; });
+      html += '<div class="card td-card" style="background:#fff6e5; border-color:#f1d9a6;"><h3>📅 Moved from an earlier day (' + rolled.length + ')</h3><div class="muted" style="font-size:13px;">' +
+        escapeHtml(rolled.map(function (o) { return o.buyerName || 'Order'; }).join(', ')) + ' weren\'t finished, so they\'re now on ' + escapeHtml(slotDateLabel(state.lastRoll.to)) + '. Send them the new date.</div></div>';
+    }
+    // left column: make today ; right: ship + messages
+    var makeList = working || used ? dayQueue(today).map(function (o) { return todayLines(o, today); }).join('') : '';
+    var left = '<div class="card td-card"><h3><span>Make today</span><button type="button" class="btn-text" data-settings-go="calendar" style="font-size:12px;">Calendar ›</button></h3>' +
+      (makeList || '<div class="muted" style="font-size:13px; padding:6px 0;">' + (working ? 'Nothing to make today.' : 'Day off today.') + '</div>') + '</div>';
+    var next = [];
+    var d = new Date(dt);
+    for (var k = 1; k <= 6 && next.length < 5; k++) {
+      d.setDate(d.getDate() + 1);
+      var ds = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+      next.push('<div style="flex:1; text-align:center; padding:5px 0; border-radius:8px; font-size:12px; background:' + (!isProductionDay(ds) ? '#f1f3f7; color:var(--muted)' : tumblerQtyScheduledOn(ds) >= cap ? '#fff6e5' : '#f4f6f9') + ';">' +
+        escapeHtml(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]) + '<br>' + (isProductionDay(ds) ? tumblerQtyScheduledOn(ds) + '/' + cap : 'off') + '</div>');
+    }
+    left += '<div style="display:flex; gap:4px; margin:-6px 0 14px;">' + next.join('') + '</div>';
+    var right = '<div class="card td-card"><h3><span>Ship</span><button type="button" class="btn-text" data-settings-go="shipping" style="font-size:12px;">Shipping ›</button></h3>' +
+      (toShip.length ? toShip.slice(0, 8).map(function (o) {
+        return '<div class="td-row"><span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">' + escapeHtml((o.items || []).filter(isBottleItem).map(function (i) { return cleanItemName(i.productName); }).join(', ') || '') + '</div></span>' +
+          (o.shipTo ? '' : '<span class="pill pill-amber" style="font-size:11px;">no address</span>') + '<button type="button" class="btn-text" data-today-open="' + o.id + '">Open</button></div>';
+      }).join('') + (toShip.length > 8 ? '<div class="muted" style="font-size:12px; padding-top:6px;">+' + (toShip.length - 8) + ' more in Shipping</div>' : '')
+        : '<div class="muted" style="font-size:13px; padding:6px 0;">Nothing waiting to ship.</div>') + '</div>';
+    var msgs = [];
+    state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && o.scheduledDate && o.scheduledDate >= today && !slotState(o); })
+      .sort(function (a, b) { return a.scheduledDate.localeCompare(b.scheduledDate); }).slice(0, 6).forEach(function (o) {
+        msgs.push('<div class="td-row"><span style="flex:1;">📅 ' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">slot date ' + escapeHtml(slotDateLabel(o.scheduledDate)) + '</div></span><button type="button" class="btn btn-secondary btn-small" data-slot-copy="' + o.id + '">Copy</button></div>');
+      });
+    active.filter(function (o) { return o.status === 'queueing' && unpaidAmountFor(o) > 0.004 && !o.isReplacement; }).slice(0, 6).forEach(function (o) {
+      msgs.push('<div class="td-row"><span style="flex:1;">💰 ' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">owes ' + money(unpaidAmountFor(o)) + '</div></span><button type="button" class="btn btn-secondary btn-small" data-today-payrem="' + o.id + '">Copy reminder</button></div>');
+    });
+    right += '<div class="card td-card"><h3>Message customers</h3>' + (msgs.join('') || '<div class="muted" style="font-size:13px; padding:6px 0;">No messages to send.</div>') + '</div>';
+    el.innerHTML = html + '<div class="td-cols"><div>' + left + '</div><div>' + right + '</div></div>';
+  }
+  document.getElementById('today-content').addEventListener('change', function (e) {
+    if (!e.target.classList.contains('td-made')) return;
+    var id = e.target.getAttribute('data-order-id');
+    var sel = e.target.getAttribute('data-single') === '1'
+      ? '#schedule-content .schedule-done-checkbox[data-order-id="' + id + '"]'
+      : '#schedule-content .schedule-cup-checkbox[data-order-id="' + id + '"][data-item-idx="' + e.target.getAttribute('data-item-idx') + '"][data-unit="' + e.target.getAttribute('data-unit') + '"]';
+    var twin = document.querySelector(sel);
+    if (!twin) { goToPage('calendar'); return; }
+    twin.checked = e.target.checked;
+    twin.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest ? e.target.closest('[data-today-open],[data-today-paid],[data-today-payrem],[data-settings-go],#btn-today-new-order') : null;
+    if (!t) return;
+    if (t.id === 'btn-today-new-order') { goToPage('orders'); var nb = document.getElementById('btn-add-order'); if (nb) nb.click(); return; }
+    if (t.hasAttribute('data-settings-go')) { goToPage(t.getAttribute('data-settings-go')); return; }
+    if (t.hasAttribute('data-today-open')) { goToOrder(t.getAttribute('data-today-open')); return; }
+    var o = state.orders.find(function (x) { return x.id === (t.getAttribute('data-today-paid') || t.getAttribute('data-today-payrem')); });
+    if (!o) return;
+    if (t.hasAttribute('data-today-paid')) {
+      if (!confirm('Mark ' + (o.buyerName || 'this order') + ' as fully paid (' + money(orderTotal(o)) + ')?')) return;
+      o.paid = true; if (!o.paymentDate) o.paymentDate = todayISO(); markPaidAndSchedule(o); save(); renderAll(); showCopiedToast('Marked paid'); return;
+    }
+    copyTextWithToast(payReminderText(o), 'Payment reminder copied');
+  });
+  // The old top-bar buttons live in Settings now (same buttons, so they work exactly as before).
+  (function moveHeaderBits() {
+    var acc = document.getElementById('settings-account');
+    ['btn-export', 'btn-import', 'btn-simple-mode', 'btn-logout'].forEach(function (id) { var b = document.getElementById(id); if (b && acc) acc.appendChild(b); });
+    var sv = document.getElementById('settings-viewer');
+    ['btn-viewer-access', 'viewer-access-panel'].forEach(function (id) { var b = document.getElementById(id); if (b && sv) sv.appendChild(b); });
+    var sync = document.getElementById('sync-status'), brand = document.querySelector('.brand-row');
+    if (sync && brand) brand.appendChild(sync);
+    var placeNav = function () {
+      var nav = document.querySelector('header nav'), money = document.querySelector('#nav-groups [data-navgroup="money"]'), groups = document.getElementById('nav-groups'), inner = document.querySelector('.header-inner');
+      if (!nav || !money || !groups || !inner) return;
+      if (window.matchMedia && window.matchMedia('(min-width: 900px)').matches) { if (nav.parentNode !== groups) groups.insertBefore(nav, money.nextSibling); }
+      else if (nav.parentNode !== inner) inner.insertBefore(nav, groups.nextSibling);
+    };
+    placeNav();
+    if (window.matchMedia) { var mq = window.matchMedia('(min-width: 900px)'); if (mq.addEventListener) mq.addEventListener('change', placeNav); }
+  })();
+
   function renderAll() {
     refreshProductDropdowns();
+    renderToday();
     renderDashboard();
     renderAlerts();
     renderInventory();
@@ -16338,7 +16529,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-01b';
+  var APP_VERSION = '2026-12-02a';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
