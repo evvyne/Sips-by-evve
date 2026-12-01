@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-02b" />
+<meta name="app-version" content="2026-12-02d" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -7459,6 +7459,35 @@
     window.__lastCopiedText = msg;
     copyTextWithToast(msg, 'Message copied — paste it into WhatsApp');
   }
+  // Ticking a cup made without its style picked: ask for the style right there (no trip to the
+  // order), then carry on with the tick. Only the style is recorded; the price stays as it was.
+  function askPatternsThen(o, items, onDone, onCancel) {
+    var old = document.getElementById('pat-ask-overlay'); if (old) old.remove();
+    var ov = document.createElement('div');
+    ov.id = 'pat-ask-overlay';
+    ov.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.35); z-index:9998; display:flex; align-items:center; justify-content:center; padding:16px;';
+    ov.innerHTML = '<div class="card" style="width:100%; max-width:420px; margin:0;">' +
+      '<div style="font-weight:600; margin-bottom:2px;">🎨 Which style was it?</div>' +
+      '<div class="muted" style="font-size:12px; margin-bottom:10px;">' + escapeHtml(o.buyerName || 'This order') + ' · pick the style, then it\'s ticked as made.</div>' +
+      items.map(function (it) {
+        var opts = TUMBLER_PATTERNS.filter(function (pt) { return !pt.hidden && !patternUnavailableFor(pt.value, it.productId); })
+          .map(function (pt) { return '<option value="' + pt.value + '">' + escapeHtml(pt.label) + '</option>'; }).join('');
+        return '<label style="display:block; margin-bottom:8px; font-size:13px;">' + escapeHtml(cleanItemName(it.productName)) + (Number(it.qty) > 1 ? ' ×' + it.qty : '') +
+          '<select class="pat-ask-sel" style="display:block; width:100%; margin-top:4px;"><option value="">Choose style…</option>' + opts + '</select></label>';
+      }).join('') +
+      '<div class="muted" id="pat-ask-err" style="color:var(--red); font-size:12px; display:none;">Choose a style for each cup.</div>' +
+      '<div style="display:flex; gap:8px; margin-top:8px;"><button type="button" class="btn btn-primary btn-small" id="pat-ask-ok">Save and mark made</button><button type="button" class="btn btn-secondary btn-small" id="pat-ask-cancel">Cancel</button></div></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) {
+      if (e.target === ov || e.target.id === 'pat-ask-cancel') { ov.remove(); if (onCancel) onCancel(); return; }
+      if (e.target.id !== 'pat-ask-ok') return;
+      var sels = Array.from(ov.querySelectorAll('.pat-ask-sel'));
+      if (sels.some(function (x) { return !x.value; })) { ov.querySelector('#pat-ask-err').style.display = ''; return; }
+      sels.forEach(function (x, i) { items[i].pattern = x.value; });
+      ov.remove();
+      onDone();
+    });
+  }
   // One tap from the order row: queueing -> (everything made) -> UV curing -> ready to ship, and
   // shipped -> delivered. Undo is offered each time, same as the automatic moves.
   function advanceOrderOneStep(orderId) {
@@ -7470,9 +7499,7 @@
         return p && p.type === 'Tumbler' && !i.pattern && (Number(i.madeQty) || 0) === 0;
       });
       if (missing.length) {
-        alert('Pick which pattern each Tumbler was made with first (tap the order to open it).');
-        expandedOrderId = o.id;
-        renderOrders();
+        askPatternsThen(o, missing, function () { advanceOrderOneStep(o.id); }, function () { renderAll(); });
         return;
       }
       var madeBeforeAdv = (o.items || []).map(function (i) { return i.madeQty; });
@@ -9366,8 +9393,12 @@
         // permanently locked out of updating perfectly normal in-progress orders.
         var madeItemProduct = state.products.find(function (p) { return p.id === item.productId; });
         if (newMadeQty > 0 && oldMadeQty === 0 && madeItemProduct && madeItemProduct.type === 'Tumbler' && !item.pattern) {
-          alert('Pick which pattern this Tumbler was made with before marking it as made.');
-          e.target.value = oldMadeQty;
+          var madeInput = e.target;
+          madeInput.value = oldMadeQty;
+          askPatternsThen(madeOrder, [item], function () {
+            madeInput.value = newMadeQty;
+            if (madeInput.isConnected) madeInput.dispatchEvent(new Event('change', { bubbles: true })); else { save(); renderAll(); }
+          });
           return;
         }
         // Clamp to [0, ordered qty] — "made" can never be negative or exceed what was ordered.
@@ -10992,8 +11023,12 @@
       var unit = Number(e.target.getAttribute('data-unit'));
       var cupProd = state.products.find(function (x) { return x.id === cupItem.productId; });
       if (e.target.checked && cupProd && cupProd.type === 'Tumbler' && !cupItem.pattern) {
-        e.target.checked = false;
-        alert('Pick which pattern this Tumbler was made with first (tap the order on the Orders page to open it).');
+        var cupBox = e.target;
+        cupBox.checked = false;
+        askPatternsThen(cupOrder, [cupItem], function () {
+          cupBox.checked = true;
+          if (cupBox.isConnected) cupBox.dispatchEvent(new Event('change', { bubbles: true })); else { save(); renderAll(); }
+        }, function () { renderAll(); });
         return;
       }
       var curMade = Math.min(Number(cupItem.madeQty) || 0, Number(cupItem.qty) || 0);
@@ -12582,16 +12617,18 @@
         var q = qty > 1 ? qty + ' × ' : '';
         if (type === 'Tumbler') {
           var pat = i.pattern && tumblerPatternInfo(i.pattern) ? tumblerPatternInfo(i.pattern).label : '';
-          cur = { title: q + nm, tags: [], extras: [], price: amt, hasSticker: false };
+          cur = { title: q + nm, tags: [], extras: [], price: amt, hasSticker: false, photos: [] };
           if (pat) cur.tags.push({ t: pat, k: 1 });
           if (i.lid) cur.tags.push({ t: i.lid + ' lid', k: 2 });
           d.cups.push(cur);
         } else if (type === 'Stickers' && cur && !cur.hasSticker) {
           cur.hasSticker = true; cur.tags.push({ t: 'Sticker ' + q + nm, k: 3 }); cur.price += amt;
+          if (p && p.image) cur.photos.push({ src: p.image, label: nm });
           if (qty > 1) d.extras.push((qty - 1) + ' × extra sticker · ' + nm);
         } else if (cur) {
           var isSt = type === 'Stickers';
           cur.extras.push({ text: (isSt ? 'Extra sticker ' : '') + q + nm, amt: amt }); cur.price += amt;
+          if (isSt && p && p.image) cur.photos.push({ src: p.image, label: nm });
           if (isSt) d.extras.push(q + 'Extra sticker · ' + nm); else if (/straw/i.test(nm)) d.extras.push(q + nm);
         } else {
           d.others.push({ text: q + nm, amt: amt });
@@ -12647,6 +12684,9 @@
           '<div style="display:flex; justify-content:space-between; gap:8px; font-weight:600;"><span>☐ 🥤 ' + e(c.title) + '</span><span style="white-space:nowrap;">' + slipMoney(c.price) + '</span></div>' +
           c.tags.map(function (t) { return '<span style="display:inline-block; font-size:11px; padding:2px 8px; border-radius:10px; margin:4px 4px 0 0; ' + SLIP_TAG[t.k] + '">' + e(t.t) + '</span>'; }).join('') +
           (c.extras.length ? '<div style="font-size:12px; margin-top:6px;">' + c.extras.map(function (x) { return '+ ' + e(x.text) + (x.amt ? ' · ' + slipMoney(x.amt) : ''); }).join('<br>') + '</div>' : '') +
+          ((c.photos || []).length ? '<div class="slip-photos" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">' + c.photos.map(function (ph) {
+            return '<div style="text-align:center; font-size:10px;"><img src="' + e(ph.src) + '" alt="' + e(ph.label) + '" style="width:72px; height:72px; object-fit:contain; border-radius:8px; background:#fff; border:1px solid #F4C0D1; display:block;">' + e(ph.label) + '</div>';
+          }).join('') + '</div>' : '') +
         '</div>';
       }).join('') +
       (d.others.length ? '<div style="background:#fff; border-radius:12px; padding:10px 12px; margin-top:10px;">' + d.others.map(function (x) { return '<div style="display:flex; justify-content:space-between; gap:8px;"><span>☐ ' + e(x.text) + '</span><span>' + (x.amt ? slipMoney(x.amt) : '') + '</span></div>'; }).join('') + '</div>' : '') +
@@ -12657,6 +12697,20 @@
         '<div style="display:flex; justify-content:space-between; font-weight:600; font-size:15px;"><span>Total</span><span>' + slipMoney(d.total) + '</span></div></div>' +
       '<div style="text-align:center; font-size:11px; margin-top:8px;">Thank you 💕</div>' +
     '</div>';
+  }
+  // Sticker photos for the picture version are loaded when the slip opens, so "Save picture"
+  // can still draw straight away (phones only allow sharing right after the tap).
+  var slipImgCache = {};
+  function slipPreloadPhotos(d) {
+    d.cups.forEach(function (c) { (c.photos || []).forEach(function (ph) {
+      if (slipImgCache[ph.src]) return;
+      var im = new Image();
+      im.crossOrigin = 'anonymous';
+      var rec = { img: im, ok: false };
+      im.onload = function () { rec.ok = true; };
+      im.src = ph.src;
+      slipImgCache[ph.src] = rec;
+    }); });
   }
   // The same slip drawn as a picture (for sending to the customer).
   function slipCanvas(d) {
@@ -12678,22 +12732,32 @@
       text(d.buyer + (d.handle ? ' · ' + d.handle : ''), W / 2, y, F(24, true), '#4B1528', 'center'); y += 28;
       text(d.zone + ' · ' + (d.paid ? 'Paid ✓' : 'Not fully paid'), W / 2, y, F(18), '#4B1528', 'center'); y += 24;
       var boxW = W - pad * 2, inX = pad + 22, inW = boxW - 44;
-      function block(lines, fill, color) { // lines: [{t, font, right}]
+      function block(lines, fill, color, photos) { // lines: [{t, font, right}]
+        var pics = (photos || []).filter(function (ph) { var r = slipImgCache[ph.src]; return r && r.ok; });
         var h = 22; g.font = F(20);
         var laid = [];
         lines.forEach(function (ln) { g.font = ln.font; var ws = wrap(g, ln.t, inW - (ln.right ? 110 : 0)); ws.forEach(function (w, wi) { laid.push({ t: w, font: ln.font, right: wi === 0 ? ln.right : '', gap: ln.gap || 0 }); }); });
         laid.forEach(function (ln) { h += 30 + ln.gap; });
         h += 10;
+        if (pics.length) h += 150;
         if (draw) rr(g, pad, y, boxW, h, 22, fill);
         var yy = y + 22;
         laid.forEach(function (ln) { yy += ln.gap + 26; text(ln.t, inX, yy, ln.font, color); if (ln.right) text(ln.right, pad + boxW - 22, yy, F(20, true), color, 'right'); yy += 4; });
+        if (pics.length && draw) {
+          pics.slice(0, 4).forEach(function (ph, k) {
+            var im = slipImgCache[ph.src].img, bx = inX + k * 140, by = yy + 12, sz = 120;
+            var sc = Math.min(sz / im.naturalWidth, sz / im.naturalHeight), w2 = im.naturalWidth * sc, h2 = im.naturalHeight * sc;
+            try { g.drawImage(im, bx + (sz - w2) / 2, by + (sz - h2) / 2, w2, h2); } catch (er) {}
+            text(ph.label, bx + sz / 2, by + sz + 18, F(15), color, 'center');
+          });
+        }
         y += h + 16;
       }
       d.cups.forEach(function (cup) {
         var ls = [{ t: '☐ 🥤 ' + cup.title, font: F(21, true), right: slipMoney(cup.price) }];
         if (cup.tags.length) ls.push({ t: cup.tags.map(function (t) { return t.t; }).join('  ·  '), font: F(19) });
         cup.extras.forEach(function (x) { ls.push({ t: '+ ' + x.text + (x.amt ? ' · ' + slipMoney(x.amt) : ''), font: F(19) }); });
-        block(ls, '#FFFFFF', '#4B1528');
+        block(ls, '#FFFFFF', '#4B1528', cup.photos);
       });
       if (d.others.length) block(d.others.map(function (x) { return { t: '☐ ' + x.text, font: F(20), right: x.amt ? slipMoney(x.amt) : '' }; }), '#FFFFFF', '#4B1528');
       if (d.extras.length) block([{ t: '✨ Don\'t forget the extras', font: F(20, true) }].concat(d.extras.map(function (x) { return { t: '☐ ' + x, font: F(20) }; })), '#FAEEDA', '#412402');
@@ -12721,6 +12785,7 @@
     if (!o) return;
     slipFor = orderId;
     var d = slipData(o);
+    slipPreloadPhotos(d);
     var old = document.getElementById('slip-overlay'); if (old) old.remove();
     if (!document.getElementById('slip-print-style')) {
       var stEl = document.createElement('style');
@@ -12754,6 +12819,7 @@
       if (e.target.id === 'btn-slip-picture') {
         var cv = slipCanvas(d);
         if (!cv || !cv.toBlob) { alert('This browser can\'t make the picture — use Copy text instead.'); return; }
+        try { cv.getContext('2d').getImageData(0, 0, 1, 1); } catch (taint) { Object.keys(slipImgCache).forEach(function (k) { slipImgCache[k].ok = false; }); cv = slipCanvas(d); }
         cv.toBlob(function (blob) {
           if (!blob) return;
           var fname = 'sips-order-' + (d.orderNos[0] || (d.buyer || 'slip').replace(/[^A-Za-z0-9]+/g, '-')) + '.png';
@@ -16552,7 +16618,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-02b';
+  var APP_VERSION = '2026-12-02d';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
