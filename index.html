@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-11-30b" />
+<meta name="app-version" content="2026-12-01b" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -1087,7 +1087,9 @@
 
       <div class="of-kind-row" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:4px 0 12px;">
         <div class="of-kind" id="of-kind">
-          <button type="button" data-of-kind="replacement">🔁 This is a replacement</button>
+          <button type="button" data-of-kind="normal" class="on">Normal order</button>
+          <button type="button" data-of-kind="replacement">🔁 Replacement</button>
+          <button type="button" data-of-kind="gift">🎁 Gift (free)</button>
         </div>
       </div>
       <div class="muted" id="of-kind-rep-hint" style="display:none; font-size:12px; margin:-6px 0 10px;">Items at RM 0 go out free (counted as wastage). Put a price on anything the customer pays for, e.g. an extra sticker.</div>
@@ -1138,6 +1140,8 @@
         <label style="display:flex; align-items:center; gap:8px; font-size:15px; font-weight:500; cursor:pointer;">
           <input type="checkbox" id="of-paid" style="width:18px; height:18px;"> Paid
         </label>
+        <select id="of-pay-method" title="How she paid" style="width:auto; font-size:13px;"><option value="">Paid by…</option><option value="bank">Bank transfer</option><option value="cash">Cash</option><option value="tng">TNG</option></select>
+        <input id="of-payer-name" placeholder="Name on the transfer" title="The name that shows on the bank transfer — handy when you check the bank statement" style="width:190px; font-size:13px;">
         <label style="display:flex; align-items:center; gap:6px; font-size:14px;" title="Paid part now to lock the sticker / cup">or deposit RM <input id="of-deposit" type="number" min="0" step="0.01" placeholder="0" style="width:80px;"></label>
         <div class="total-line" id="order-draft-total" style="text-align:right; margin:0;"></div>
       </div>
@@ -5713,6 +5717,11 @@
     if (handleEl && !handleEl.value.trim() && lastHandle) handleEl.value = lastHandle;
     var nameEl = document.getElementById('of-buyer-name');
     if (nameEl && !nameEl.value.trim() && match.buyerName) nameEl.value = match.buyerName;
+    var payerEl = document.getElementById('of-payer-name');
+    if (payerEl && !payerEl.value.trim() && !editingOrderId) {
+      var lastPayer = state.orders.slice().reverse().find(function (o) { return o.paymentBankName && normalizeIdentifier(o.buyerWhatsapp) === normalizeIdentifier(match.buyerWhatsapp); });
+      if (lastPayer) payerEl.value = lastPayer.paymentBankName;
+    }
     var balance = creditBalanceForKey(match.buyerWhatsapp);
     // A discount code from the pasted order already uses this credit — don't offer it twice.
     if (spDiscount && spDiscount.key === normalizeIdentifier(match.buyerWhatsapp)) balance = Math.round((balance - spDiscount.amount) * 100) / 100;
@@ -5797,6 +5806,13 @@
   // "This order is": To make (gets a making date), Already made (logged late — pick where it is
   // now and the day it was made, no production slot used), or Replacement (items at RM 0 are free).
   var ofKind = 'make';
+  var ofGift = false;
+  function refreshKindChips() {
+    Array.from(document.querySelectorAll('#of-kind [data-of-kind]')).forEach(function (b) {
+      var k = b.getAttribute('data-of-kind');
+      b.classList.toggle('on', k === 'gift' ? ofGift : k === 'normal' ? (ofKind !== 'replacement' && !ofGift) : k === ofKind);
+    });
+  }
   // The date says whether it's made: blank = pick the next free day, today or later = to make on
   // that day, a day before today = already made (then she picks where it is now).
   var ofOriginalSched = null; // when editing: the order's making date as it was, so an overdue
@@ -5819,9 +5835,10 @@
     if (made) statusSel.value = document.getElementById('of-made-stage').value;
     else if (statusSel.value !== 'queueing') statusSel.value = 'queueing';
   }
-  function setOrderKind(kind) {
+  function setOrderKind(kind, keepGift) {
     ofKind = kind;
-    Array.from(document.querySelectorAll('#of-kind [data-of-kind]')).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-of-kind') === kind); });
+    if (!keepGift) ofGift = false;
+    refreshKindChips();
     document.getElementById('of-kind-make').style.display = '';
     document.getElementById('of-kind-made').style.display = 'none';
     document.getElementById('of-kind-rep-hint').style.display = kind === 'replacement' ? '' : 'none';
@@ -5832,6 +5849,17 @@
     var b = e.target.closest ? e.target.closest('[data-of-kind]') : null;
     if (!b) return;
     var k = b.getAttribute('data-of-kind');
+    if (k === 'normal') {
+      if (ofGift) { draftItems.forEach(function (l) { l.isGift = false; }); renderDraftItems(); }
+      setOrderKind('make'); return;
+    }
+    if (k === 'gift') {
+      // Everything goes out free and counts as a gift (no sale, no payment to chase).
+      draftItems.forEach(function (l) { l.isGift = true; l.unitPrice = 0; });
+      renderDraftItems();
+      document.getElementById('of-paid').checked = true;
+      setOrderKind('make'); ofGift = true; refreshKindChips(); return;
+    }
     if (k === 'replacement' && ofKind === 'replacement') { setOrderKind('make'); return; } // tap again to turn it off
     if (k === 'replacement' && ofKind !== 'replacement' && !editingOrderId) {
       // Replacement items default to free; she prices only what the customer pays for.
@@ -5949,6 +5977,8 @@
 
   function clearOrderForm() {
     document.getElementById('of-paid').checked = false;
+    document.getElementById('of-pay-method').value = '';
+    document.getElementById('of-payer-name').value = '';
     document.getElementById('of-deposit').value = '';
     ['of-ship-paste', 'of-recipient-name', 'of-recipient-phone', 'of-shipto', 'of-postcode'].forEach(function (id) { document.getElementById(id).value = ''; });
     document.getElementById('of-more-options').open = false;
@@ -6745,9 +6775,33 @@
   // Does everything the old inline btn-save-order handler used to do, EXCEPT closing the form —
   // returns the saved order object (so callers can attach a shipGroupId / decide whether to keep
   // the form open for another order), or null if validation failed and nothing was saved.
+  // Catches the mistakes that slipped through before (discount counted twice, a delivered order
+  // left unpaid, a free replacement saved as a normal sale) — she can still save after a warning.
+  function checkOrderBeforeSave(lines) {
+    var itemsTotal = lines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0); }, 0);
+    var discount = Number(document.getElementById('of-discount').value) || 0;
+    var fee = Number(document.getElementById('of-shipping').value) || 0;
+    var total = itemsTotal + fee - discount;
+    var isRep = ofKind === 'replacement' || (!!editingOrderId && editingOrderWasReplacement);
+    if (total < -0.004) {
+      alert('The total is below RM0 (' + money(total) + '). The discount (' + money(discount) + ') is more than the order. Check the discount, or remove an extra credit.');
+      return false;
+    }
+    var warns = [];
+    if (discount > 0 && discount > itemsTotal + fee + 0.004) warns.push('The discount is more than the items.');
+    if (!editingOrderId && !isRep && !ofGift && itemsTotal <= 0) warns.push('Everything is RM0. If it\'s a replacement or a gift, choose that at the top instead.');
+    var st = document.getElementById('of-status').value;
+    var paid = document.getElementById('of-paid').checked;
+    var dep = Number(document.getElementById('of-deposit').value) || 0;
+    if (!isRep && !ofGift && total > 0 && !paid && dep <= 0 && ['shipped', 'delivered'].indexOf(st) !== -1) warns.push('It\'s marked ' + st + ' but not paid.');
+    if (!warns.length) return true;
+    return confirm('Check before saving:\n\n• ' + warns.join('\n• ') + '\n\nSave anyway?');
+  }
   function performSaveOrder() {
     var validLines = draftItems.filter(function (l) { return l.productId && Number(l.qty) > 0; });
     if (validLines.length === 0) { alert('Add at least one line item.'); return null; }
+    if (ofGift) validLines.forEach(function (l) { l.isGift = true; l.unitPrice = 0; });
+    if (!checkOrderBeforeSave(validLines)) return null;
 
     var status = document.getElementById('of-status').value;
     var madeByDate = ofDateMeansMade() && !document.getElementById('of-immediate').checked;
@@ -6973,6 +7027,12 @@
       pendingCreditConsumption = null;
     }
 
+    if (savedOrder) {
+      var pm = document.getElementById('of-pay-method').value;
+      if (pm) savedOrder.paymentMethod = pm; else delete savedOrder.paymentMethod;
+      savedOrder.paymentBankName = document.getElementById('of-payer-name').value.trim();
+      if (ofGift) { savedOrder.paid = true; savedOrder.isGiftOrder = true; }
+    }
     return savedOrder;
   }
 
@@ -7538,18 +7598,44 @@
     return orderCupDays(o).reduce(function (t, d) { return t + overdueCupsOn(o, d); }, 0);
   }
   // "Move to today": the overdue cups go to the first working day from today with room.
-  function moveOverdueToToday(id) {
+  function moveOverdueToToday(id, forcedTarget) {
     var o = state.orders.find(function (x) { return x.id === id; });
     if (!o) return '';
     var n = orderOverdueCups(o);
     if (!n) return '';
     var today = todayISO();
-    var target = nextAvailableProductionDate(n, today);
+    var target = forcedTarget || nextAvailableProductionDate(n, today);
     (o.items || []).forEach(function (i) { if (isBottleItem(i) && cupDate(o, i) < today) i.makeDate = target; });
     if (o.scheduledDate < today) o.scheduledDate = target;
     (o.items || []).forEach(function (i) { if (i.makeDate && i.makeDate === o.scheduledDate) delete i.makeDate; });
     syncOrderDayToCups(o);
     return target;
+  }
+  // Cups left unmade on a day that's gone roll over by themselves to the next working day
+  // (today if she works today), ahead of that day's own queue since they're already late.
+  // Turned off with state.autoRollOverdue === false.
+  function firstProductionDayFrom(d) {
+    var dt = new Date(d + 'T00:00:00');
+    for (var i = 0; i < 60; i++) {
+      var ds = dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+      if (isProductionDay(ds)) return ds;
+      dt.setDate(dt.getDate() + 1);
+    }
+    return d;
+  }
+  function rollOverdueCups() {
+    if (state.autoRollOverdue === false) return null;
+    var late = state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && orderOverdueCups(o) > 0; }).sort(byQueue);
+    if (!late.length) return null;
+    var target = firstProductionDayFrom(todayISO());
+    var already = dayQueue(target).filter(function (x) { return late.indexOf(x) === -1; });
+    var front = already.length ? Math.min.apply(null, already.map(queueRank)) : Date.now();
+    late.forEach(function (o, i) {
+      moveOverdueToToday(o.id, target);
+      o.queueRank = front - (late.length - i);
+    });
+    state.lastRoll = { on: todayISO(), to: target, ids: late.map(function (o) { return o.id; }) };
+    return { n: late.length, date: target };
   }
   // Who's made first within a day: her own order (↑ / ↓) if she set one, else who paid first,
   // else who ordered first.
@@ -7577,15 +7663,41 @@
   }
   function tumblerQtyScheduledOn(dateStr) {
     // Only cups still waiting to be made take up a day's slots — once an order has moved on
-    // (UV curing, ready, shipped…) its cups are already made.
+    // (UV curing, ready, shipped…) its cups are already made. On a day still to come, a cup she
+    // already made ahead of time frees its place too (today keeps counting it: it used today).
+    var future = dateStr > todayISO();
     return state.orders
       .filter(function (o) { return o.status === 'queueing'; })
-      .reduce(function (sum, o) { return sum + orderCupsOn(o, dateStr); }, 0);
+      .reduce(function (sum, o) { return sum + (future ? orderUnmadeCupsOn(o, dateStr) : orderCupsOn(o, dateStr)); }, 0);
+  }
+  function orderUnmadeCupsOn(o, dateStr) {
+    return (o.items || []).reduce(function (t, i) {
+      if (!isBottleItem(i) || cupDate(o, i) !== dateStr) return t;
+      var q = Number(i.qty) || 0;
+      return t + Math.max(0, q - Math.min(Number(i.madeQty) || 0, q));
+    }, 0);
+  }
+  // Moves every cup of hers still to make on a later day onto day d (used when a slot frees up).
+  function moveOrderCupsTo(o, d) {
+    (o.items || []).forEach(function (i) {
+      if (!isBottleItem(i) || cupDate(o, i) <= d) return;
+      var q = Number(i.qty) || 0;
+      if (Math.min(Number(i.madeQty) || 0, q) >= q) return;
+      i.makeDate = d;
+    });
+    if (o.scheduledDate > d && orderCupDays(o).indexOf(o.scheduledDate) === -1) o.scheduledDate = d;
+    (o.items || []).forEach(function (i) { if (i.makeDate && i.makeDate === o.scheduledDate) delete i.makeDate; });
+    syncOrderDayToCups(o);
+  }
+  function laterUnmadeCups(o, d) {
+    return orderCupDays(o).filter(function (x) { return x > d; }).reduce(function (t, x) { return t + orderUnmadeCupsOn(o, x); }, 0);
   }
   function isProductionDay(dateStr) {
     var d = new Date(dateStr + 'T00:00:00');
-    if ((state.weeklyBreakDays || []).indexOf(d.getDay()) !== -1) return false;
     if (state.blockedDates && state.blockedDates.hasOwnProperty(dateStr)) return false;
+    // A one-off working day on her usual day off (she decided to work this Tuesday after all).
+    if (state.workDays && state.workDays[dateStr]) return true;
+    if ((state.weeklyBreakDays || []).indexOf(d.getDay()) !== -1) return false;
     return true;
   }
   // ---------- Freed making slot: when an order leaves a future making day (moved to another date,
@@ -7598,42 +7710,52 @@
   setTimeout(function () {
     var n = 0;
     (state.orders || []).forEach(function (o) { if (o.status === 'queueing' && syncOrderDayToCups(o)) n++; });
-    if (n) { slotOfferSuppressed = true; try { save(); } finally { slotOfferSuppressed = false; } if (typeof renderAll === 'function') renderAll(); }
+    var rolled = rollOverdueCups();
+    if (n || rolled) { slotOfferSuppressed = true; try { save(); } finally { slotOfferSuppressed = false; } if (typeof renderAll === 'function') renderAll(); }
+    if (rolled) showRolledNotice(rolled);
   }, 0);
+  function showRolledNotice(r) {
+    setTimeout(function () { if (typeof showCopiedToast === 'function') showCopiedToast('📅 ' + r.n + ' unfinished order' + (r.n === 1 ? '' : 's') + ' moved to ' + slotDateLabel(r.date) + ' — tell them the new date'); }, 300);
+  }
+  var lastRollDay = todayISO();
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || todayISO() === lastRollDay) return;
+    lastRollDay = todayISO();
+    var r = rollOverdueCups();
+    if (!r) return;
+    slotOfferSuppressed = true; try { save(); } finally { slotOfferSuppressed = false; }
+    renderAll(); showRolledNotice(r);
+  });
   setTimeout(function () { if (!slotSnapshot) slotSnapshot = takeSlotSnapshot(); }, 0);
   function takeSlotSnapshot() {
-    var snap = {};
+    var snap = {}, today = todayISO();
     state.orders.forEach(function (o) {
-      if (o.status === 'queueing' && o.scheduledDate) snap[o.id] = { date: o.scheduledDate, qty: orderTumblerQty(o) };
+      if (o.status !== 'queueing' || o.immediate) return;
+      orderCupDays(o).forEach(function (d) { if (d >= today && !snap.hasOwnProperty(d)) snap[d] = tumblerQtyScheduledOn(d); });
     });
     return snap;
   }
   function resetSlotSnapshot() { slotSnapshot = takeSlotSnapshot(); }
+  // A day that's lost cups (moved, cancelled, fewer cups, or made ahead of time) gets an offer to
+  // pull later orders forward. Nothing moves unless she ticks it and presses Move.
   function checkFreedSlots() {
     var prev = slotSnapshot;
     slotSnapshot = takeSlotSnapshot();
     if (!prev || slotOfferSuppressed) return;
     var today = todayISO();
-    var freed = {};
-    Object.keys(prev).forEach(function (id) {
-      var was = prev[id];
-      if (was.date < today || !was.qty) return;
-      var o = state.orders.find(function (x) { return x.id === id; });
-      var gone = 0;
-      if (!o || o.status === 'cancelled') gone = was.qty;
-      else if (o.status === 'queueing' && o.scheduledDate !== was.date) gone = was.qty;
-      else if (o.status === 'queueing') gone = Math.max(0, was.qty - orderTumblerQty(o));
-      else if (was.date > today) gone = was.qty; // made ahead of its day
-      if (gone > 0) freed[was.date] = true;
-    });
-    var dates = Object.keys(freed).sort().filter(function (d) {
+    var dates = Object.keys(prev).filter(function (d) {
+      return d >= today && tumblerQtyScheduledOn(d) < prev[d];
+    }).sort().filter(function (d) {
       return isProductionDay(d) && (state.dailyTumblerCapacity || 5) - tumblerQtyScheduledOn(d) > 0 && slotCandidates(d).length > 0;
     });
     if (dates.length) setTimeout(function () { offerFillFreedSlot(dates[0]); }, 0);
   }
   function slotCandidates(d) {
-    return state.orders.filter(function (o) { return o.status === 'queueing' && o.scheduledDate && o.scheduledDate > d && orderTumblerQty(o) > 0; })
-      .sort(function (a, b) { return a.scheduledDate.localeCompare(b.scheduledDate) || (a.id || '').localeCompare(b.id || ''); });
+    return state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && o.scheduledDate && laterUnmadeCups(o, d) > 0; })
+      .sort(function (a, b) {
+        var da = orderCupDays(a).filter(function (x) { return x > d; })[0] || '', db = orderCupDays(b).filter(function (x) { return x > d; })[0] || '';
+        return da.localeCompare(db) || byQueue(a, b);
+      });
   }
   function offerFillFreedSlot(d) {
     if (document.getElementById('slot-fill-overlay')) return;
@@ -7642,12 +7764,12 @@
     if (room <= 0 || !cands.length) return;
     var left = room;
     var rows = cands.slice(0, 12).map(function (o) {
-      var n = orderTumblerQty(o), conf = slotState(o) === 'confirmed';
+      var n = laterUnmadeCups(o, d), conf = slotState(o) === 'confirmed';
       var tick = !conf && n <= left;
       if (tick) left -= n;
       return '<label style="display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--border); font-size:13px;">' +
         '<input type="checkbox" class="slot-fill-pick" value="' + o.id + '"' + (tick ? ' checked' : '') + '>' +
-        '<span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + (n > 1 ? ' ×' + n : '') + ' · ' + escapeHtml(slotDateLabel(o.scheduledDate)) + ' → ' + escapeHtml(slotDateLabel(d)) + '</span>' +
+        '<span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + (n > 1 ? ' ×' + n : '') + ' · ' + escapeHtml(slotDateLabel(orderCupDays(o).filter(function (x) { return x > d; })[0] || o.scheduledDate)) + ' → ' + escapeHtml(slotDateLabel(d)) + '</span>' +
         (conf ? '<span class="pill pill-green" style="font-size:11px;">✓ Confirmed</span>' : '') + '</label>';
     }).join('');
     var ov = document.createElement('div');
@@ -7666,7 +7788,7 @@
       var ids = Array.from(ov.querySelectorAll('.slot-fill-pick:checked')).map(function (c) { return c.value; });
       ov.remove();
       if (!ids.length) return;
-      ids.forEach(function (id) { var o = state.orders.find(function (x) { return x.id === id; }); if (o) o.scheduledDate = d; });
+      ids.forEach(function (id) { var o = state.orders.find(function (x) { return x.id === id; }); if (o) moveOrderCupsTo(o, d); });
       slotOfferSuppressed = true; // the days they leave don't start another round of questions
       try { save(); } finally { slotOfferSuppressed = false; }
       renderAll();
@@ -8221,6 +8343,7 @@
         detailRow('Payment date', o.paymentDate || '—') +
         detailRow('Reference no.', o.paymentRef || '—') +
         detailRow('Payer account name', o.paymentBankName || '—') +
+        (o.paymentMethod ? detailRow('Paid by', { bank: 'Bank transfer', cash: 'Cash', tng: 'TNG' }[o.paymentMethod] || o.paymentMethod) : '') +
       '</div></div>' +
       '<div class="od-sec"><div class="od-sec-title">Shipping</div>' + secGrid +
         detailRow('Recipient name', o.recipientName || '—') +
@@ -8683,6 +8806,8 @@
     document.getElementById('of-order-notes').value = order.orderNotes || '';
     document.getElementById('of-order-no').value = order.orderNo || '';
     document.getElementById('of-paid').checked = !!order.paid;
+    document.getElementById('of-payer-name').value = order.paymentBankName || '';
+    document.getElementById('of-pay-method').value = order.paymentMethod || (/^cash$/i.test(order.paymentRef || '') ? 'cash' : '');
     document.getElementById('of-deposit').value = depositOf(order) ? depositOf(order) : '';
     document.getElementById('of-ship-paste').value = '';
     document.getElementById('of-recipient-name').value = order.recipientName || '';
@@ -8698,6 +8823,7 @@
     }
     setOrderKind(order.isReplacement && order.status === 'queueing' ? 'replacement' : (order.status === 'queueing' ? 'make' : 'made'));
     if (order.isReplacement && order.status !== 'queueing') ofKind = 'made';
+    if (order.isGiftOrder) { ofGift = true; refreshKindChips(); }
     editingOrderWasReplacement = !!order.isReplacement;
     draftItems = order.items.map(function (item) {
       var p = state.products.find(function (x) { return x.id === item.productId; });
@@ -13689,6 +13815,9 @@
           slotListHtml +
           immediateListHtml +
           (isDayOffForPoster ? '' : calPosterHtml(calEditingDate)) +
+          (((state.weeklyBreakDays || []).indexOf(new Date(calEditingDate + 'T00:00:00').getDay()) !== -1 && !editIsBlocked) ?
+            '<div class="field-block checkbox-row" style="padding-top:0;"><input type="checkbox" id="cal-edit-workday"' + (state.workDays && state.workDays[calEditingDate] ? ' checked' : '') + '>' +
+            '<label for="cal-edit-workday">I\'m working this day (it\'s normally my day off)</label></div>' : '') +
           '<div class="field-block checkbox-row" style="padding-top:0;">' +
             '<input type="checkbox" id="cal-edit-blocked"' + (editIsBlocked ? ' checked' : '') + '>' +
             '<label for="cal-edit-blocked">Mark as personal day (unavailable for customer slots)</label>' +
@@ -13720,6 +13849,7 @@
           '<label class="field-label">Max Tumblers/day</label>' +
           '<input type="number" min="1" id="cal-daily-capacity" value="' + (Number(state.dailyTumblerCapacity) || 5) + '" style="width:70px;">' +
         '</div>' +
+        '<label style="display:flex; align-items:center; gap:6px; font-size:13px; align-self:flex-end;"><input type="checkbox" id="cal-auto-roll"' + (state.autoRollOverdue === false ? '' : ' checked') + '> Unfinished cups move to the next working day by themselves</label>' +
       '</div>' +
     '</div>';
     container.innerHTML =
@@ -13861,6 +13991,37 @@
   }
 
   document.getElementById('calendar-content').addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'cal-edit-workday' && calEditingDate) {
+      var wd = calEditingDate;
+      if (!state.workDays) state.workDays = {};
+      if (e.target.checked) state.workDays[wd] = true; else delete state.workDays[wd];
+      var lr = state.lastRoll;
+      if (e.target.checked && wd === todayISO() && lr && lr.on === wd && lr.to > wd) {
+        var back = state.orders.filter(function (o) { return lr.ids.indexOf(o.id) !== -1 && o.status === 'queueing' && orderCupDays(o).indexOf(lr.to) !== -1; });
+        if (back.length && confirm(back.length + ' unfinished order' + (back.length === 1 ? ' was' : 's were') + ' moved to ' + slotDateLabel(lr.to) + ' this morning. Move ' + (back.length === 1 ? 'it' : 'them') + ' back to today?')) {
+          back.forEach(function (o) {
+            (o.items || []).forEach(function (i) { if (isBottleItem(i) && cupDate(o, i) === lr.to) { if (o.scheduledDate === lr.to) delete i.makeDate; else i.makeDate = wd; } });
+            if (o.scheduledDate === lr.to) o.scheduledDate = wd;
+            (o.items || []).forEach(function (i) { if (i.makeDate && i.makeDate === o.scheduledDate) delete i.makeDate; });
+            syncOrderDayToCups(o);
+          });
+          state.lastRoll = null;
+          showCopiedToast(back.length + ' order' + (back.length === 1 ? '' : 's') + ' back on today');
+        }
+      } else if (e.target.checked) {
+        var rr2 = rollOverdueCups();
+        if (rr2) showRolledNotice(rr2);
+      }
+      slotOfferSuppressed = true; try { save(); } finally { slotOfferSuppressed = false; }
+      renderAll();
+      return;
+    }
+    if (e.target && e.target.id === 'cal-auto-roll') {
+      state.autoRollOverdue = e.target.checked ? true : false;
+      var rr = e.target.checked ? rollOverdueCups() : null;
+      save(); renderAll(); if (rr) showRolledNotice(rr);
+      return;
+    }
     if (e.target && e.target.id === 'cal-show-made') {
       try { localStorage.setItem('sipsCalShowMade', e.target.checked ? '1' : '0'); } catch (err) {}
       renderCalendar();
@@ -16177,7 +16338,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-11-30b';
+  var APP_VERSION = '2026-12-01b';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
