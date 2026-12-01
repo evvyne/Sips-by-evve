@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-02a" />
+<meta name="app-version" content="2026-12-02b" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -8971,16 +8971,38 @@
   var DEFAULT_PAY_REMINDER = 'Hihi Kakak {buyerName}! 😊\nJust a gentle reminder for your order:\n{items}\nTotal: {amount}\n\nKakak can make payment to the QR or this bank account:\n{bankDetails}\n\nOnce done, please send me the receipt ya. Thank you so much! 💕';
   // Earlier default wording — a saved copy that still matches it word for word follows the new default.
   var OLD_DEFAULT_PAY_REMINDER = 'Hihi Kakak {buyerName}! 😊\nJust a gentle reminder for your order:\n{items}\nTotal: {amount}\n\nKakak can make payment to:\n{bankDetails}\n\nOnce done, please send me the receipt ya. Thank you so much! 💕';
+  // Each line shows its price, then what's already been taken off (discount, deposit), so the
+  // customer sees how the amount was reached. No "-" anywhere (it reads badly in WhatsApp).
   function payReminderText(o) {
     var tpl = (!state.paymentReminderTemplate || state.paymentReminderTemplate === OLD_DEFAULT_PAY_REMINDER) ? DEFAULT_PAY_REMINDER : state.paymentReminderTemplate;
-    var items = o.paid
-      ? (o.addOns || []).filter(function (a) { return !a.paid; }).map(function (a) { return a.qty + ' × ' + cleanItemName(a.productName) + ' (add-on)'; }).join('\n')
-      : (o.items || []).map(function (i) { return i.qty + ' × ' + cleanItemName(i.productName) + (i.pattern && tumblerPatternInfo(i.pattern) ? ' (' + tumblerPatternInfo(i.pattern).label + ')' : ''); })
-          .concat((o.addOns || []).filter(function (a) { return !a.paid; }).map(function (a) { return a.qty + ' × ' + cleanItemName(a.productName) + ' (add-on)'; })).join('\n');
+    var rm = function (n) { return money(n).replace(/\u00a0/g, ' '); };
+    var lineOf = function (qty, name, extra, amt) {
+      return qty + ' × ' + name + (extra ? ' (' + extra + ')' : '') + (amt > 0.004 ? ': ' + rm(amt) : ' (free)');
+    };
+    var addOnLines = (o.addOns || []).filter(function (a) { return !a.paid; }).map(function (a) { return lineOf(a.qty, cleanItemName(a.productName), 'add on', addOnAmount(a)); });
+    var lines, extras = [];
+    if (o.paid) {
+      lines = addOnLines;
+    } else {
+      lines = (o.items || []).map(function (i) {
+        var pat = i.pattern && tumblerPatternInfo(i.pattern) ? tumblerPatternInfo(i.pattern).label : '';
+        return lineOf(i.qty, cleanItemName(i.productName), pat, (Number(i.qty) || 0) * (Number(i.unitPrice) || 0));
+      }).concat(addOnLines);
+      var sub = (o.items || []).reduce(function (t, i) { return t + (Number(i.qty) || 0) * (Number(i.unitPrice) || 0); }, 0) +
+        (o.addOns || []).reduce(function (t, a) { return t + addOnAmount(a); }, 0);
+      var fee = Number(o.shippingFee) || 0, disc = Number(o.discount) || 0, dep = depositOf(o);
+      if (fee > 0) extras.push('Shipping: ' + rm(fee));
+      if (fee > 0 || disc > 0 || dep > 0) extras.unshift('Subtotal: ' + rm(sub));
+      if (disc > 0) extras.push('Discount: ' + rm(disc) + (o.discountCode ? ' (' + o.discountCode + ')' : ''));
+      if (dep > 0) extras.push('Deposit paid' + (o.depositDate ? ' on ' + formatDate(o.depositDate) : '') + ': ' + rm(dep));
+    }
+    var items = lines.join('\n') + (extras.length ? '\n\n' + extras.join('\n') : '');
     var owed = unpaidAmountFor(o) || orderTotal(o);
+    var deducted = !o.paid && ((Number(o.discount) || 0) > 0 || depositOf(o) > 0);
+    if (deducted) tpl = tpl.split('Total: {amount}').join('Balance to pay: {amount}');
     return tpl.split('{buyerName}').join(o.buyerName || '')
       .split('{items}').join(items)
-      .split('{amount}').join(money(owed).replace(/\u00a0/g, ' '))
+      .split('{amount}').join(rm(owed))
       .split('{bankDetails}').join(state.bankDetails || '(bank details)');
   }
   // Payment QR: uploaded once here, kept in her own (private, synced) data — never in the page
@@ -16310,7 +16332,8 @@
       if (!confirm('Mark ' + (o.buyerName || 'this order') + ' as fully paid (' + money(orderTotal(o)) + ')?')) return;
       o.paid = true; if (!o.paymentDate) o.paymentDate = todayISO(); markPaidAndSchedule(o); save(); renderAll(); showCopiedToast('Marked paid'); return;
     }
-    copyTextWithToast(payReminderText(o), 'Payment reminder copied');
+    var prt = payReminderText(o); window.__lastCopiedText = prt;
+    copyTextWithToast(prt, 'Payment reminder copied');
   });
   // The old top-bar buttons live in Settings now (same buttons, so they work exactly as before).
   (function moveHeaderBits() {
@@ -16529,7 +16552,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-02a';
+  var APP_VERSION = '2026-12-02b';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
