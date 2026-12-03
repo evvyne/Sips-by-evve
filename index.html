@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-02d" />
+<meta name="app-version" content="2026-12-03a" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -6358,13 +6358,34 @@
     if (!parsed.found) { box.innerHTML = '<div class="sp-bad">Couldn\'t find an order in that text. Paste the whole message, starting from "Hi! I\'d like to order".</div>'; return; }
     var warn = [], lines = [], notes = [];
     var tumblers = state.products.filter(function (p) { return p.type === 'Tumbler'; });
-    function findTumbler(no, name) {
+    // The catalogue's number alone isn't trusted (the catalogue can be renumbered): the cup's
+    // name and price have to agree too. Words like "w", "with", "ml" sizes all count.
+    var catNoFixes = [];
+    function cupWords(t) {
+      return String(t || '').toLowerCase().replace(/\(w\b/g, ' with ').replace(/\bw\//g, ' with ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+        .map(function (w) { return w === 'w' ? 'with' : w; }).filter(function (w) { return w && ['and', 'the', 'x', 'with'].indexOf(w) === -1 && !/^x?\d+$/.test(w) || /^\d+ml$/.test(w); });
+    }
+    function findTumbler(no, name, price) {
       var n = String(no || '').replace(/^0+/, '');
-      var byNo = n ? tumblers.filter(function (p) { return String(p.catalogueNo || '').replace(/^0+/, '') === n; }) : [];
-      if (byNo.length === 1) return byNo[0];
-      var nm = String(name || '').toLowerCase();
-      var byName = nm ? tumblers.filter(function (p) { var pn = p.name.toLowerCase(); return pn === nm || nm.indexOf(pn) !== -1 || pn.indexOf(nm) !== -1; }) : [];
-      return byName.length === 1 ? byName[0] : null;
+      var nw = cupWords(name);
+      var scored = tumblers.map(function (p) {
+        var pw = cupWords(p.name);
+        var hit = nw.filter(function (w) { return pw.indexOf(w) !== -1; }).length;
+        var miss = pw.filter(function (w) { return nw.indexOf(w) === -1; }).length;
+        var sc = hit * 2 - miss * 0.5;
+        if (price != null && Math.abs((Number(p.price) || 0) - Number(price)) < 0.01) sc += 2;
+        if (n && String(p.catalogueNo || '').replace(/^0+/, '') === n) sc += 1.5;
+        if ((Number(p.stock) || 0) > 0) sc += 0.3;
+        return { p: p, sc: sc, hit: hit };
+      }).sort(function (a, b) { return b.sc - a.sc; });
+      if (!scored.length) return null;
+      var best = scored[0];
+      if (nw.length && best.hit === 0) return null;
+      if (scored[1] && Math.abs(scored[1].sc - best.sc) < 0.5) return null; // too close to call
+      var numbered = n ? tumblers.find(function (p) { return String(p.catalogueNo || '').replace(/^0+/, '') === n; }) : null;
+      if (n && (!numbered || numbered.id !== best.p.id) && !catNoFixes.some(function (f) { return f.no === no; }))
+        catNoFixes.push({ no: no, to: best.p, from: numbered });
+      return best.p;
     }
     function stickerLine(c, price, where) {
       var sp = state.products.find(function (p) { return p.type === 'Stickers' && String(p.sku || '').toUpperCase() === c; });
@@ -6387,7 +6408,7 @@
     }
     parsed.bottles.forEach(function (b, bi) {
       var where = parsed.bottles.length > 1 ? 'Bottle ' + (bi + 1) : 'Tumbler';
-      var prod = findTumbler(b.tumblerNo, b.tumblerName);
+      var prod = findTumbler(b.tumblerNo, b.tumblerName, b.tumblerPrice);
       if (!prod) warn.push(where + ': couldn\'t tell which cup "' + (b.tumblerText || '?') + '" is — pick it (set its Catalogue no. in Inventory → Edit so it\'s automatic next time).');
       cupLine(prod, b.tumblerPrice, b.pattern, b.patternExtra, b.colour, where);
       if (b.sticker) stickerLine(b.sticker, 0, where);
@@ -6400,7 +6421,7 @@
       });
       if (b.nameOn) notes.push((parsed.bottles.length > 1 ? where + ' — n' : 'N') + 'ame on tumbler: ' + b.nameOn);
       if (b.promo) {
-        var pp = findTumbler('', b.promo.name);
+        var pp = findTumbler('', b.promo.name, b.promo.price);
         if (!pp) warn.push(where + ' promo bottle "' + b.promo.name + '": pick which cup / colour it is.');
         cupLine(pp, b.promo.price, b.promo.pattern, b.promo.patternExtra, '', where + ' promo bottle');
         if (b.promo.sticker) stickerLine(b.promo.sticker, 0, where + ' promo bottle');
@@ -6429,6 +6450,11 @@
         ? '<div class="sp-ok">✓ Total matches the catalogue: ' + money(parsed.total) + '</div>'
         : '<div class="sp-bad">Total doesn\'t match — catalogue says ' + money(parsed.total) + ', this form adds up to ' + money(formTotal) + ' (' + (formTotal > parsed.total ? '+' : '−') + money(Math.abs(formTotal - parsed.total)) + '). Check the prices below.</div>';
     }
+    catNoFixes.forEach(function (f) {
+      html += '<div class="sp-warn">The catalogue calls this cup <strong>' + escapeHtml(f.no) + '</strong>, which your Inventory has on ' + escapeHtml(f.from ? f.from.name : 'no cup') +
+        '. Matched it to <strong>' + escapeHtml(f.to.name) + '</strong> by its name and price. ' +
+        '<button type="button" class="btn-text" data-catno-fix="' + escapeHtml(f.no) + '" data-catno-to="' + f.to.id + '" style="font-size:12px;">Make ' + escapeHtml(f.no) + ' = ' + escapeHtml(f.to.name) + '</button></div>';
+    });
     if (warn.length) html += '<div class="sp-warn"><strong>Please check:</strong><br>' + warn.map(escapeHtml).join('<br>') + '</div>';
     // Existing customer? Matched on the TikTok handle (against the handle or the WhatsApp username
     // she saved before). Then her name / TikTok / WhatsApp are filled in exactly the way SHE saved
@@ -6480,6 +6506,17 @@
     if (spDiscount && typeof renderRepeatCustomerBanner === 'function') renderRepeatCustomerBanner();
   }
   document.getElementById('btn-smart-paste-fill').addEventListener('click', fillFormFromCatalogueOrder);
+  document.getElementById('of-smart-paste-result').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-catno-fix]') : null;
+    if (!b) return;
+    var no = b.getAttribute('data-catno-fix'), to = state.products.find(function (p) { return p.id === b.getAttribute('data-catno-to'); });
+    if (!to) return;
+    var bare = String(no).replace(/^0+/, '');
+    state.products.forEach(function (p) { if (p.type === 'Tumbler' && p.id !== to.id && String(p.catalogueNo || '').replace(/^0+/, '') === bare) p.catalogueNo = ''; });
+    to.catalogueNo = no;
+    save();
+    b.parentNode.innerHTML = '✓ ' + escapeHtml(no) + ' is now ' + escapeHtml(to.name) + '. Check the other cups\' numbers in Stock → Edit if the catalogue changed them too.';
+  });
   var spCustomer = null, spPasted = null, spDiscount = null;
   function fillSavedCustomer(o) {
     document.getElementById('of-buyer-name').value = o.buyerName || '';
@@ -16618,7 +16655,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-02d';
+  var APP_VERSION = '2026-12-03a';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
