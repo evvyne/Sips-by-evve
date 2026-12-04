@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-03a" />
+<meta name="app-version" content="2026-12-04d" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -6931,18 +6931,19 @@
     // she'd logged it on time.
     var payingNow = document.getElementById('of-paid').checked;
     var freeOrder = ofKind === 'replacement' || validLines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0); }, 0) <= 0;
-    var hasCups = validLines.some(function (l) { var lp = state.products.find(function (pp) { return pp.id === l.productId; }); return lp && lp.type === 'Tumbler'; });
+    var hasCups = validLines.some(function (l) { var lp = state.products.find(function (pp) { return pp.id === l.productId; }); return lp && lp.type === 'Tumbler' && l.pattern !== 'milkshake'; });
+    var offlineOnly = !hasCups && validLines.some(function (l) { return l.pattern === 'milkshake'; });
     var waitForPayment = hasCups && !productionDate && !immediate && !alreadyMade && !payingNow && !freeOrder;
     if (!productionDate && !immediate && !alreadyMade && !waitForPayment) {
       var autoTumblerQty = validLines.reduce(function (sum, l) {
         var lp = state.products.find(function (pp) { return pp.id === l.productId; });
-        return (lp && lp.type === 'Tumbler') ? sum + Number(l.qty) : sum;
+        return (lp && lp.type === 'Tumbler' && l.pattern !== 'milkshake') ? sum + Number(l.qty) : sum;
       }, 0);
       if (autoTumblerQty > 0) {
         productionDate = nextAvailableProductionDate(autoTumblerQty, date);
       }
     }
-    if (!editingOrderId && !productionDate && !immediate && !alreadyMade && !waitForPayment) {
+    if (!editingOrderId && !productionDate && !immediate && !alreadyMade && !waitForPayment && !offlineOnly) {
       if (!confirm("You haven't set a production date for this order — it helps you keep track of scheduling later. Save without one anyway?")) {
         return null;
       }
@@ -7685,7 +7686,20 @@
   }
   // A cup can have its own making day (item.makeDate) — e.g. 2 cups on the 3rd, 1 on the 4th.
   // Without one it's made on the order's day.
-  function cupDate(o, it) { return (it && it.makeDate) || o.scheduledDate || ''; }
+  // Milkshake cups are made "offline" in her free afternoons: they never take a making day,
+  // so they're off the Calendar and the daily limit, and listed on their own instead.
+  function isOfflineCup(it) { return !!it && it.pattern === 'milkshake'; }
+  function cupDate(o, it) { if (isOfflineCup(it)) return ''; return (it && it.makeDate) || o.scheduledDate || ''; }
+  function orderDayCupQty(o) {
+    return (o.items || []).reduce(function (t, i) { return t + (isBottleItem(i) && !isOfflineCup(i) ? Number(i.qty) || 0 : 0); }, 0);
+  }
+  function orderOfflineLeft(o) {
+    if (!o || o.status !== 'queueing' || o.immediate) return 0;
+    return (o.items || []).reduce(function (t, i) {
+      if (!isBottleItem(i) || !isOfflineCup(i)) return t;
+      var q = Number(i.qty) || 0; return t + Math.max(0, q - Math.min(Number(i.madeQty) || 0, q));
+    }, 0);
+  }
   function orderCupsOn(o, dateStr) {
     return (o.items || []).reduce(function (sum, i) {
       var p = state.products.find(function (pp) { return pp.id === i.productId; });
@@ -7695,7 +7709,7 @@
   function orderCupDays(o) {
     var days = [];
     (o.items || []).forEach(function (i) { if (isBottleItem(i)) { var d = cupDate(o, i); if (d && days.indexOf(d) === -1) days.push(d); } });
-    if (!days.length && o.scheduledDate) days.push(o.scheduledDate);
+    if (!days.length && o.scheduledDate && !(o.items || []).some(isOfflineCup)) days.push(o.scheduledDate);
     return days.sort();
   }
   // When every cup ends up on one day, the order's own date follows it (no leftover per-cup
@@ -7778,8 +7792,8 @@
   function markPaidAndSchedule(o) {
     if (!o) return '';
     if (o.paid && !o.paidAt) o.paidAt = new Date().toISOString();
-    if (o.paid && o.status === 'queueing' && !o.scheduledDate && !o.immediate && orderTumblerQty(o) > 0) {
-      o.scheduledDate = nextAvailableProductionDate(orderTumblerQty(o), todayISO());
+    if (o.paid && o.status === 'queueing' && !o.scheduledDate && !o.immediate && orderDayCupQty(o) > 0) {
+      o.scheduledDate = nextAvailableProductionDate(orderDayCupQty(o), todayISO());
       var others = dayQueue(o.scheduledDate).filter(function (x) { return x.id !== o.id; });
       o.queueRank = others.length ? Math.max.apply(null, others.map(queueRank)) + 1 : Date.now();
       o.awaitingPayment = false;
@@ -10796,7 +10810,7 @@
     }
     // first / last of the day: move to the day before / after that has room
     if (orderCupDays(o).length > 1) { alert('This order\'s cups are on different days — change each cup\'s date in its row instead.'); return; }
-    var need = orderTumblerQty(o), cap = Number(state.dailyTumblerCapacity) || 5;
+    var need = orderDayCupQty(o), cap = Number(state.dailyTumblerCapacity) || 5;
     var d = new Date(day + 'T00:00:00'), target = '';
     for (var n = 0; n < 60; n++) {
       d.setDate(d.getDate() + (dir === 'up' ? -1 : 1));
@@ -10858,7 +10872,8 @@
     var readyNow = active.filter(function (o) { return !o.scheduledDate && o.immediate; });
     // Queue order = first-come-first-served by when the order was actually created (id starts
     // with a timestamp) — lets you tell a customer "you're #4 in line" without locking a date.
-    var unscheduled = active.filter(function (o) { return !o.scheduledDate && !o.immediate; })
+    var offlineList = active.filter(function (o) { return orderOfflineLeft(o) > 0; });
+    var unscheduled = active.filter(function (o) { return !o.scheduledDate && !o.immediate && !(orderDayCupQty(o) === 0 && orderOfflineLeft(o) > 0 && (orderFullyPaid(o) || orderTotal(o) <= 0)); })
       .slice().sort(function (a, b) { return (a.id || '').localeCompare(b.id || ''); });
     var inRange = function (d) { return (!scheduleFilterFrom || d >= scheduleFilterFrom) && (!scheduleFilterTo || d <= scheduleFilterTo); };
     var scheduled = active.filter(function (o) { return o.scheduledDate; });
@@ -10948,6 +10963,11 @@
       html += '<div class="form-section-title" id="sched-waiting-pay" style="border-top:none; padding-top:0;">💰 Waiting for full payment (' + waitingPay.length + ')</div>' +
         '<div class="muted" style="font-size:12px; margin:-4px 0 8px;">They get a making day when you tick Paid — whoever pays first is made first.</div>' +
         waitingPay.map(function (o) { return orderRow(o, false, null, false, null, true); }).join('');
+    }
+    if (offlineList.length) {
+      html += '<div class="form-section-title" id="sched-offline" style="border-top:none; padding-top:0;">🥤 Milkshake · offline (' + offlineList.reduce(function (t, o) { return t + orderOfflineLeft(o); }, 0) + ' cup' + (offlineList.reduce(function (t, o) { return t + orderOfflineLeft(o); }, 0) === 1 ? '' : 's') + ')</div>' +
+        '<div class="muted" style="font-size:12px; margin:-4px 0 8px;">Made in your free afternoons — not on the Calendar and not counted in the daily limit.</div>' +
+        offlineList.map(function (o) { return orderRow(o, false, null, false, null); }).join('');
     }
     if (unscheduled.length > 0) {
       html += '<div class="form-section-title" style="border-top:' + (readyNow.length > 0 ? '1px solid var(--border)' : 'none') + '; padding-top:' + (readyNow.length > 0 ? '14px' : '0') + ';">Unscheduled (' + unscheduled.length + ')</div>' +
@@ -11404,6 +11424,10 @@
     return [order].concat(shipGroupSiblings(order).filter(function (o) { return ['cancelled', 'delivered'].indexOf(o.status) === -1; }));
   }
   // One entry per parcel: linked orders collapse into the first of them.
+  // A parcel waits while any order in it still has a cup to make (or curing).
+  function parcelWaitingFor(o) {
+    return parcelMates(o).filter(function (m) { return m.id !== o.id && (m.status === 'queueing' || m.status === 'uv curing'); });
+  }
   function onePerParcel(list) {
     var seen = {};
     return list.filter(function (o) {
@@ -12328,6 +12352,38 @@
     }
     return '';
   }
+  // Orders the customer collects herself: listed under the parcels, soonest pick-up first,
+  // with the day she's coming.
+  function pickupOrders() {
+    return state.orders.filter(function (o) { return o.pickup && ['queueing', 'uv curing', 'ready to ship', 'order shipment', 'shipped'].indexOf(o.status) !== -1; })
+      .sort(function (a, b) { return (a.pickupDate || '9999').localeCompare(b.pickupDate || '9999') || (a.date || '').localeCompare(b.date || ''); });
+  }
+  function pickupListHtml() {
+    var list = pickupOrders();
+    if (!list.length) return '';
+    var today = todayISO();
+    return '<div style="margin-top:16px;"><div style="font-weight:600; margin-bottom:6px;">🤝 Customer pick-ups (' + list.length + ')</div>' +
+      list.map(function (o) {
+        var when = o.pickupDate ? (o.pickupDate === today ? '<span class="pill pill-green" style="font-size:11px;">Today</span>' : o.pickupDate < today ? '<span class="pill pill-red" style="font-size:11px;">Was ' + escapeHtml(formatDate(o.pickupDate)) + '</span>' : '') : '<span class="pill pill-amber" style="font-size:11px;">No date yet</span>';
+        var ready = o.status !== 'queueing' && o.status !== 'uv curing';
+        return '<div class="pd-row" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
+          '<div style="flex:1; min-width:180px;"><div style="font-weight:600;">' + escapeHtml(o.buyerName || 'Unknown') + ' ' + when + '</div>' +
+            '<div class="muted" style="font-size:12px;">' + (orderFullyPaid(o) ? 'Paid' : '<span style="color:var(--red); font-weight:600;">Balance ' + money(unpaidAmountFor(o)) + ' not paid</span>') +
+            (ready ? '' : ' · ' + (o.status === 'uv curing' ? '🔆 curing' : 'still to make')) + '</div>' +
+            '<div style="font-size:13px; margin-top:2px;">🥤 ' + escapeHtml(parcelContentsText(o) || 'No items') + '</div></div>' +
+          '<label style="font-size:12px; display:flex; align-items:center; gap:6px;">Picking up on <input type="date" class="pd-pickup-date" data-order-id="' + o.id + '" value="' + escapeHtml(o.pickupDate || '') + '" style="width:auto;"></label>' +
+          '<button type="button" class="btn btn-primary btn-small" data-pickup-done="' + o.id + '">✔ Picked up</button>' +
+          '<button type="button" class="btn-text" data-toggle-pickup="' + o.id + '" style="font-size:12px;">📦 Ship instead</button>' +
+        '</div>';
+      }).join('') + '</div>';
+  }
+  document.addEventListener('change', function (e) {
+    if (!e.target.classList || !e.target.classList.contains('pd-pickup-date')) return;
+    var o = state.orders.find(function (x) { return x.id === e.target.getAttribute('data-order-id'); });
+    if (!o) return;
+    if (e.target.value) o.pickupDate = e.target.value; else delete o.pickupDate;
+    save(); renderAll();
+  });
   function packDayParcels() {
     return onePerParcel(state.orders.filter(function (o) { return !o.pickup && (o.status === 'uv curing' || o.status === 'ready to ship' || o.status === 'order shipment'); })
       .slice().sort(function (a, b) { return (a.scheduledDate || a.date || '').localeCompare(b.scheduledDate || b.date || ''); }));
@@ -12923,12 +12979,15 @@
             (o.isReplacement ? ' <span class="pill pill-amber" style="font-size:10px;">🔁</span>' : '') +
             (o.status === 'uv curing' ? ' <span class="pill pill-amber" style="font-size:10px;">🔆 curing</span>' : '') +
             (o.status !== 'order shipment' ? shipSkipTagHtml(o) : '') +
+            (parcelWaitingFor(o).length && o.status !== 'order shipment' ? ' <span class="pill pill-amber" style="font-size:10px;">⏳ wait: ' + escapeHtml(parcelWaitingFor(o).map(function (m) { return cleanItemName(((m.items || []).filter(isBottleItem)[0] || m.items[0] || {}).productName || 'order') + (m.status === 'uv curing' ? ' curing' : ' not made yet'); }).join(', ')) + '</span>' : '') +
             (shipSkipActive(o) && o.status !== 'order shipment' ? ' <button type="button" class="btn-text" data-pd-unskip="' + o.id + '" style="font-size:12px;">Bring back now</button>' : '') + '</div>' +
             '<div class="muted" style="font-size:12px;">' + (paid ? 'Paid' : '<span style="color:var(--red); font-weight:600;">Balance ' + money(unpaidAmountFor(o)) + ' not paid</span>') + (o.shipTo ? ' · ' + escapeHtml(shortPlace(o)) : '') + ' ' + eastMalaysiaTagHtml(o) + '</div></div>' +
           '<div class="pd-row-steps">' + step(!!o.shipTo, 'Address') + step(booked || hasTracking, 'Booked') + step(hasTracking, 'Tracking') +
             '<button type="button" class="btn-text" data-slip="' + o.id + '" title="Packing slip" style="font-size:13px; white-space:nowrap;">🧾 Slip</button>' +
             '<div class="oc-more"><button type="button" class="oc-more-btn" data-pd-more="' + o.id + '" aria-label="More">⋯</button><div class="oc-menu">' +
               '<button type="button" data-slip="' + o.id + '">🧾 Packing slip</button>' +
+              (o.shipTo ? '<button type="button" data-pd-addr="' + o.id + '">📍 Change address</button>' : '') +
+              '<button type="button" data-toggle-pickup="' + o.id + '">🤝 Customer picks up</button>' +
               '<button type="button" data-ship-note-edit="' + o.id + '">📝 ' + (o.notes ? 'Edit shipping note' : 'Add shipping note') + '</button>' +
               (shipTogetherCandidates(o).length ? '<button type="button" data-pd-combine="' + o.id + '">🔗 Combine with another order…</button>' : '') +
               (parcelMates(o).length > 1 ? parcelMates(o).map(function (m) { return '<button type="button" data-pd-separate="' + m.id + '">✂ Send ' + escapeHtml(cleanItemName((m.items[0] || {}).productName || 'order')) + ' separately</button>'; }).join('') : '') +
@@ -12953,6 +13012,7 @@
     var table = parcels.length
       ? '<div class="pd-list">' + rows + '</div>'
       : '<div class="muted" style="font-size:13px;">No parcels waiting to go out.</div>';
+    table += pickupListHtml();
 
     // Sender (her own details, saved once)
     var s = state.senderInfo || {};
@@ -16350,7 +16410,8 @@
     var working = isProductionDay(today);
     var used = tumblerQtyScheduledOn(today);
     var active = state.orders.filter(function (o) { return o.status !== 'cancelled' && !o.scam; });
-    var toShip = active.filter(function (o) { return o.status === 'ready to ship' || o.status === 'order shipment'; });
+    var toShip = onePerParcel(active.filter(function (o) { return !o.pickup && (o.status === 'ready to ship' || o.status === 'order shipment'); }))
+      .filter(function (o) { return o.status === 'order shipment' || !parcelWaitingFor(o).length; });
     var owedByCustomers = active.reduce(function (t, o) { return t + unpaidAmountFor(o); }, 0);
     var owedToYou = unclaimedOwnerAmount();
     var html = '<div class="td-grid">' +
@@ -16395,12 +16456,28 @@
         escapeHtml(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]) + '<br>' + (isProductionDay(ds) ? tumblerQtyScheduledOn(ds) + '/' + cap : 'off') + '</div>');
     }
     left += '<div style="display:flex; gap:4px; margin:-6px 0 14px;">' + next.join('') + '</div>';
+    var offl = state.orders.filter(function (o) { return orderOfflineLeft(o) > 0; });
+    if (offl.length) {
+      left += '<div class="card td-card"><h3><span>🥤 Milkshake · offline</span><span class="muted" style="font-size:12px; font-weight:400;">any afternoon</span></h3>' +
+        offl.map(function (o) {
+          var single = orderCupLines(o).length <= 1;
+          return orderCupLines(o).filter(function (c) { return !c.made && isOfflineCup((o.items || [])[c.itemIdx]); }).map(function (c) {
+            return '<label class="td-row"><input type="checkbox" class="td-made" data-order-id="' + o.id + '" data-item-idx="' + c.itemIdx + '" data-unit="' + c.unit + '" data-single="' + (single ? 1 : 0) + '">' +
+              '<span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">' + escapeHtml(c.label) + '</div></span></label>';
+          }).join('');
+        }).join('') + '</div>';
+    }
+    var pickToday = pickupOrders().filter(function (o) { return o.pickupDate && o.pickupDate <= today; });
+    var pickHtml = pickToday.map(function (o) {
+      return '<div class="td-row"><span style="flex:1;">🤝 ' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">picks up ' + (o.pickupDate === today ? 'today' : 'since ' + escapeHtml(formatDate(o.pickupDate))) + '</div></span>' +
+        '<button type="button" class="btn btn-secondary btn-small" data-pickup-done="' + o.id + '">✔ Picked up</button></div>';
+    }).join('');
     var right = '<div class="card td-card"><h3><span>Ship</span><button type="button" class="btn-text" data-settings-go="shipping" style="font-size:12px;">Shipping ›</button></h3>' +
       (toShip.length ? toShip.slice(0, 8).map(function (o) {
         return '<div class="td-row"><span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">' + escapeHtml((o.items || []).filter(isBottleItem).map(function (i) { return cleanItemName(i.productName); }).join(', ') || '') + '</div></span>' +
           (o.shipTo ? '' : '<span class="pill pill-amber" style="font-size:11px;">no address</span>') + '<button type="button" class="btn-text" data-today-open="' + o.id + '">Open</button></div>';
       }).join('') + (toShip.length > 8 ? '<div class="muted" style="font-size:12px; padding-top:6px;">+' + (toShip.length - 8) + ' more in Shipping</div>' : '')
-        : '<div class="muted" style="font-size:13px; padding:6px 0;">Nothing waiting to ship.</div>') + '</div>';
+        : '<div class="muted" style="font-size:13px; padding:6px 0;">Nothing waiting to ship.</div>') + pickHtml + '</div>';
     var msgs = [];
     state.orders.filter(function (o) { return o.status === 'queueing' && !o.immediate && o.scheduledDate && o.scheduledDate >= today && !slotState(o); })
       .sort(function (a, b) { return a.scheduledDate.localeCompare(b.scheduledDate); }).slice(0, 6).forEach(function (o) {
@@ -16655,7 +16732,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-03a';
+  var APP_VERSION = '2026-12-04d';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
