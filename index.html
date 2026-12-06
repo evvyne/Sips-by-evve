@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-04d" />
+<meta name="app-version" content="2026-12-06a" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -173,6 +173,8 @@
   .pd-row-steps { display: flex; gap: 6px; flex-wrap: wrap; }
   .pd-step { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f1f3f5; color: #8a93a0; white-space: nowrap; }
   .pd-step.on { background: #e3f1d8; color: #3b6d11; }
+  button.pd-step { border: 1px dashed #c7ccd4; cursor: pointer; font-family: inherit; }
+  button.pd-step.on { border: 1px solid #b9dc9f; }
   .pd-row-actions { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
   #cost-table.cost-list { width: 100%; }
   #cost-table.cost-list thead th { text-align: left; font-size: 12px; text-transform: none; letter-spacing: 0; }
@@ -1175,6 +1177,7 @@
         <div id="of-kind-made-stage" style="display:none;">
           <label class="field-label">Where is it now?</label>
           <select id="of-made-stage">
+            <option value="queueing">↩ Not made yet (back to To make)</option>
             <option value="uv curing">UV curing</option>
             <option value="ready to ship">Ready to ship</option>
             <option value="order shipment">Booked with courier</option>
@@ -5934,6 +5937,15 @@
     setOrderKind(k);
   });
   document.getElementById('of-made-stage').addEventListener('change', function () {
+    if (this.value === 'queueing') {
+      // Pressed "made" by mistake: back to To make (its cups count as not made again on save).
+      document.getElementById('of-status').value = 'queueing';
+      if (ofDateMeansMade()) document.getElementById('of-estimated-date').value = '';
+      setOrderKind('make', true);
+      this.value = 'uv curing';
+      showCopiedToast('Back to To make — press Save');
+      return;
+    }
     if (ofKind === 'made' || ofDateMeansMade()) document.getElementById('of-status').value = this.value;
   });
   // Older code paths (and tests) may still set the hidden status box directly — keep the chips in step.
@@ -12384,6 +12396,15 @@
     if (e.target.value) o.pickupDate = e.target.value; else delete o.pickupDate;
     save(); renderAll();
   });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-pd-packed]') : null;
+    if (!b) return;
+    var o = state.orders.find(function (x) { return x.id === b.getAttribute('data-pd-packed'); });
+    if (!o) return;
+    var on = !o.packedOn;
+    parcelMates(o).forEach(function (m) { if (on) m.packedOn = todayISO(); else delete m.packedOn; });
+    save(); renderAll();
+  });
   function packDayParcels() {
     return onePerParcel(state.orders.filter(function (o) { return !o.pickup && (o.status === 'uv curing' || o.status === 'ready to ship' || o.status === 'order shipment'); })
       .slice().sort(function (a, b) { return (a.scheduledDate || a.date || '').localeCompare(b.scheduledDate || b.date || ''); }));
@@ -12776,14 +12797,14 @@
         return '<div style="background:#fff; border-radius:12px; padding:10px 12px; margin-top:10px;">' +
           '<div style="display:flex; justify-content:space-between; gap:8px; font-weight:600;"><span>☐ 🥤 ' + e(c.title) + '</span><span style="white-space:nowrap;">' + slipMoney(c.price) + '</span></div>' +
           c.tags.map(function (t) { return '<span style="display:inline-block; font-size:11px; padding:2px 8px; border-radius:10px; margin:4px 4px 0 0; ' + SLIP_TAG[t.k] + '">' + e(t.t) + '</span>'; }).join('') +
-          (c.extras.length ? '<div style="font-size:12px; margin-top:6px;">' + c.extras.map(function (x) { return '+ ' + e(x.text) + (x.amt ? ' · ' + slipMoney(x.amt) : ''); }).join('<br>') + '</div>' : '') +
+          (c.extras.length ? '<div style="font-size:12px; margin-top:6px;">' + c.extras.map(function (x) { return '<span class="slip-star" style="color:#E24B4A; font-weight:700; font-size:15px;">★</span> ' + '<strong style="color:#A32D2D;">' + e(x.text) + '</strong>' + (x.amt ? ' · ' + slipMoney(x.amt) : ''); }).join('<br>') + '</div>' : '') +
           ((c.photos || []).length ? '<div class="slip-photos" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">' + c.photos.map(function (ph) {
             return '<div style="text-align:center; font-size:10px;"><img src="' + e(ph.src) + '" alt="' + e(ph.label) + '" style="width:72px; height:72px; object-fit:contain; border-radius:8px; background:#fff; border:1px solid #F4C0D1; display:block;">' + e(ph.label) + '</div>';
           }).join('') + '</div>' : '') +
         '</div>';
       }).join('') +
       (d.others.length ? '<div style="background:#fff; border-radius:12px; padding:10px 12px; margin-top:10px;">' + d.others.map(function (x) { return '<div style="display:flex; justify-content:space-between; gap:8px;"><span>☐ ' + e(x.text) + '</span><span>' + (x.amt ? slipMoney(x.amt) : '') + '</span></div>'; }).join('') + '</div>' : '') +
-      (d.extras.length ? '<div style="background:#FAEEDA; color:#412402; border-radius:12px; padding:10px 12px; margin-top:10px;"><strong>✨ Don\'t forget the extras</strong><div style="margin-top:4px;">' + d.extras.map(function (x) { return '☐ ' + e(x); }).join('<br>') + '</div></div>' : '') +
+      (d.extras.length ? '<div style="background:#FAEEDA; color:#412402; border-radius:12px; padding:10px 12px; margin-top:10px;"><strong>✨ Don\'t forget the extras</strong><div style="margin-top:4px;">' + d.extras.map(function (x) { return '☐ ' + '<span class="slip-star" style="color:#E24B4A; font-weight:700; font-size:15px;">★</span> ' + '<strong>' + e(x) + '</strong>'; }).join('<br>') + '</div></div>' : '') +
       '<div style="margin-top:12px; padding-top:10px; border-top:2px dashed #D4537E;">' +
         (d.shipping ? '<div style="display:flex; justify-content:space-between; font-size:12px;"><span>Shipping</span><span>' + slipMoney(d.shipping) + '</span></div>' : '') +
         (d.discount ? '<div style="display:flex; justify-content:space-between; font-size:12px;"><span>Discount</span><span>−' + slipMoney(d.discount) + '</span></div>' : '') +
@@ -12849,11 +12870,11 @@
       d.cups.forEach(function (cup) {
         var ls = [{ t: '☐ 🥤 ' + cup.title, font: F(21, true), right: slipMoney(cup.price) }];
         if (cup.tags.length) ls.push({ t: cup.tags.map(function (t) { return t.t; }).join('  ·  '), font: F(19) });
-        cup.extras.forEach(function (x) { ls.push({ t: '+ ' + x.text + (x.amt ? ' · ' + slipMoney(x.amt) : ''), font: F(19) }); });
+        cup.extras.forEach(function (x) { ls.push({ t: '❗ ' + x.text + (x.amt ? ' · ' + slipMoney(x.amt) : ''), font: F(19) }); });
         block(ls, '#FFFFFF', '#4B1528', cup.photos);
       });
       if (d.others.length) block(d.others.map(function (x) { return { t: '☐ ' + x.text, font: F(20), right: x.amt ? slipMoney(x.amt) : '' }; }), '#FFFFFF', '#4B1528');
-      if (d.extras.length) block([{ t: '✨ Don\'t forget the extras', font: F(20, true) }].concat(d.extras.map(function (x) { return { t: '☐ ' + x, font: F(20) }; })), '#FAEEDA', '#412402');
+      if (d.extras.length) block([{ t: '✨ Don\'t forget the extras', font: F(20, true) }].concat(d.extras.map(function (x) { return { t: '☐ ❗ ' + x, font: F(20, true) }; })), '#FAEEDA', '#412402');
       y += 6;
       if (draw) { g.strokeStyle = '#D4537E'; g.lineWidth = 3; g.setLineDash([10, 8]); g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke(); g.setLineDash([]); }
       y += 34;
@@ -12982,7 +13003,9 @@
             (parcelWaitingFor(o).length && o.status !== 'order shipment' ? ' <span class="pill pill-amber" style="font-size:10px;">⏳ wait: ' + escapeHtml(parcelWaitingFor(o).map(function (m) { return cleanItemName(((m.items || []).filter(isBottleItem)[0] || m.items[0] || {}).productName || 'order') + (m.status === 'uv curing' ? ' curing' : ' not made yet'); }).join(', ')) + '</span>' : '') +
             (shipSkipActive(o) && o.status !== 'order shipment' ? ' <button type="button" class="btn-text" data-pd-unskip="' + o.id + '" style="font-size:12px;">Bring back now</button>' : '') + '</div>' +
             '<div class="muted" style="font-size:12px;">' + (paid ? 'Paid' : '<span style="color:var(--red); font-weight:600;">Balance ' + money(unpaidAmountFor(o)) + ' not paid</span>') + (o.shipTo ? ' · ' + escapeHtml(shortPlace(o)) : '') + ' ' + eastMalaysiaTagHtml(o) + '</div></div>' +
-          '<div class="pd-row-steps">' + step(!!o.shipTo, 'Address') + step(booked || hasTracking, 'Booked') + step(hasTracking, 'Tracking') +
+          '<div class="pd-row-steps">' + step(!!o.shipTo, 'Address') +
+            '<button type="button" class="pd-step' + (o.packedOn ? ' on' : '') + '" data-pd-packed="' + o.id + '" title="' + (o.packedOn ? 'Packed ' + escapeHtml(formatDate(o.packedOn)) + ' — tap to undo' : 'Tap when it\'s packed') + '">' + (o.packedOn ? '✔ ' : '☐ ') + 'Packed</button>' +
+            step(booked || hasTracking, 'Booked') + step(hasTracking, 'Tracking') +
             '<button type="button" class="btn-text" data-slip="' + o.id + '" title="Packing slip" style="font-size:13px; white-space:nowrap;">🧾 Slip</button>' +
             '<div class="oc-more"><button type="button" class="oc-more-btn" data-pd-more="' + o.id + '" aria-label="More">⋯</button><div class="oc-menu">' +
               '<button type="button" data-slip="' + o.id + '">🧾 Packing slip</button>' +
@@ -16475,7 +16498,7 @@
     var right = '<div class="card td-card"><h3><span>Ship</span><button type="button" class="btn-text" data-settings-go="shipping" style="font-size:12px;">Shipping ›</button></h3>' +
       (toShip.length ? toShip.slice(0, 8).map(function (o) {
         return '<div class="td-row"><span style="flex:1;">' + escapeHtml(o.buyerName || 'Order') + '<div class="sub">' + escapeHtml((o.items || []).filter(isBottleItem).map(function (i) { return cleanItemName(i.productName); }).join(', ') || '') + '</div></span>' +
-          (o.shipTo ? '' : '<span class="pill pill-amber" style="font-size:11px;">no address</span>') + '<button type="button" class="btn-text" data-today-open="' + o.id + '">Open</button></div>';
+          (o.shipTo ? '' : '<span class="pill pill-amber" style="font-size:11px;">no address</span>') + (o.packedOn ? '<span class="pill pill-green" style="font-size:11px;">✔ packed</span>' : '') + '<button type="button" class="btn-text" data-today-open="' + o.id + '">Open</button></div>';
       }).join('') + (toShip.length > 8 ? '<div class="muted" style="font-size:12px; padding-top:6px;">+' + (toShip.length - 8) + ' more in Shipping</div>' : '')
         : '<div class="muted" style="font-size:13px; padding:6px 0;">Nothing waiting to ship.</div>') + pickHtml + '</div>';
     var msgs = [];
@@ -16732,7 +16755,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-04d';
+  var APP_VERSION = '2026-12-06a';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
