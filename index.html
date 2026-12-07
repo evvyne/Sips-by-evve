@@ -7,7 +7,7 @@
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-06c" />
+<meta name="app-version" content="2026-12-06d" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -7939,12 +7939,29 @@
   // cancelled, deleted, fewer cups, or made ahead of its day), offer to pull later orders forward.
   // Nothing moves unless she ticks it and presses Move. Orders the customer already confirmed
   // aren't pre-ticked.
+  // Dec 2026: the catalogue renumbered its cups (05 Glass Mug added) — bring the app's
+    // numbers in line once, so smart paste stops asking.
+  function fixCatalogueNumbersDec2026() {
+    if (state.dataFixCatNo20261206) return false;
+    var newNos = { '700ml boba tumbler': '06', '600ml stainless steel': '07', 'stainless steel bottle with handle': '08', '1200ml glow in the dark': '09' };
+    var tum = state.products.filter(function (pr) { return pr.type === 'Tumbler'; });
+    Object.keys(newNos).forEach(function (nm) {
+      var target = tum.find(function (pr) { return String(pr.name || '').trim().toLowerCase() === nm; });
+      if (!target) return;
+      var no = newNos[nm];
+      tum.forEach(function (pr) { if (pr !== target && String(pr.catalogueNo || '').replace(/^0+/, '') === no.replace(/^0+/, '') && !newNos[String(pr.name || '').trim().toLowerCase()]) pr.catalogueNo = ''; });
+      target.catalogueNo = no;
+    });
+    state.dataFixCatNo20261206 = true;
+    return true;
+  }
   var slotSnapshot = null, slotOfferSuppressed = false;
   // One-time tidy: an order whose cups all sit on one day takes that day as its own date
   // (e.g. order on the 29th, every cup on the 28th → the order says 28th). Cup days don't move.
   setTimeout(function () {
     var n = 0;
     (state.orders || []).forEach(function (o) { if (o.status === 'queueing' && syncOrderDayToCups(o)) n++; });
+    if (fixCatalogueNumbersDec2026()) n++;
     var rolled = rollOverdueCups();
     if (n || rolled) { slotOfferSuppressed = true; try { save(); } finally { slotOfferSuppressed = false; } if (typeof renderAll === 'function') renderAll(); }
     if (rolled) showRolledNotice(rolled);
@@ -16834,7 +16851,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-06c';
+  var APP_VERSION = '2026-12-06d';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
