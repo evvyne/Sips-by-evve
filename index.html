@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <!-- Bump this value every time this file is redeployed. The running page compares its own copy
      of this number against a fresh fetch of this same file, so a stale homescreen/cached tab can
      tell it's out of date and prompt a reload instead of silently running old logic against data
      shaped by newer code. -->
-<meta name="app-version" content="2026-12-06d" />
+<meta name="app-version" content="2026-12-10a" />
 <title>❄️ Sips by Evve</title>
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="favicon-64.png" />
@@ -227,6 +227,8 @@
   .header-actions-left { display: flex; align-items: center; gap: 8px; }
   .action-divider { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
   main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
+  @media (max-width: 899px) { input, select, textarea { font-size: 16px !important; } }
   .nav-groups button { white-space: nowrap; }
   .settings-links { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
   .settings-links .btn-text { font-size: 14px; text-align: left; }
@@ -1371,6 +1373,10 @@
 </div><!-- /#app-shell -->
 
 <script>
+  // Phone: keep the app at one size (no pinch / double-tap zoom changing the layout).
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) { document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false }); });
+  document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
 (function () {
   'use strict';
 
@@ -16851,7 +16857,7 @@
   function withoutStamp(s) { var c = Object.assign({}, s || {}); delete c.updatedAt; delete c.cloudWriters; return c; }
   // Which device + app version last wrote the cloud copy (newest first, last 20). Lets us see
   // exactly which phone/computer an unexpected change came from.
-  var APP_VERSION = '2026-12-06d';
+  var APP_VERSION = '2026-12-10a';
   function deviceLabel() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     var dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'device';
